@@ -20,6 +20,36 @@ fn matches(op: x::Instruction, borrow data: [u8]) -> bool {
         x::Instruction::Sub64 { src: src, dst: dst } => {
             return registers(borrow data, 41u8, src, dst);
         },
+        x::Instruction::Cmp64 { src: src, dst: dst } => {
+            return registers(borrow data, 57u8, src, dst);
+        },
+        x::Instruction::Test64 { src: src, dst: dst } => {
+            return registers(borrow data, 133u8, src, dst);
+        },
+        x::Instruction::Movzx8To64 { src: src, dst: dst } => {
+            if array_len(data) != 4 || data[1] != 15 || data[2] != 182 { return false; }
+            fields: = [data[0], data[2], data[3]];
+            return registers(borrow fields, 182u8, dst, src);
+        },
+        x::Instruction::Set8 { condition: condition, dst: dst } => {
+            mut start: = 0;
+            if dst >= 4 {
+                if array_len(data) != 4 || data[0] != 64u8 + dst / 8 { return false; }
+                start = 1;
+            }
+            if array_len(data) != start + 3 || data[start] != 15 || data[start + 2] != 192u8 + dst % 8 {
+                return false;
+            }
+            opcode: = data[start + 1];
+            match condition {
+                x::Condition::Equal {} => { return opcode == 148; },
+                x::Condition::NotEqual {} => { return opcode == 149; },
+                x::Condition::Less {} => { return opcode == 156; },
+                x::Condition::LessEqual {} => { return opcode == 158; },
+                x::Condition::Greater {} => { return opcode == 159; },
+                x::Condition::GreaterEqual {} => { return opcode == 157; },
+            }
+        },
         x::Instruction::Load64 { base: base, displacement: d, dst: dst } => {
             return address(borrow data, 139u8, dst, base, d);
         },
@@ -85,9 +115,18 @@ fn main() -> void {
         size = size + check(x::Instruction::MovAbs64 { value: 0u64, dst: dst }, dump);
         size = size + check(x::Instruction::MovAbs64 { value: 81985529216486895u64, dst: dst }, dump);
         size = size + check(x::Instruction::MovAbs64 { value: 18446744073709551615u64, dst: dst }, dump);
+        for (condition: x::Condition in [
+            x::Condition::Equal {}, x::Condition::NotEqual {}, x::Condition::Less {},
+            x::Condition::LessEqual {}, x::Condition::Greater {}, x::Condition::GreaterEqual {}
+        ]) {
+            size = size + check(x::Instruction::Set8 { condition: condition, dst: dst }, dump);
+        }
         for (mut src: u8 = 0; src < 16; src = src + 1) {
             size = size + check(x::Instruction::Add64 { src: src, dst: dst }, dump);
             size = size + check(x::Instruction::Sub64 { src: src, dst: dst }, dump);
+            size = size + check(x::Instruction::Cmp64 { src: src, dst: dst }, dump);
+            size = size + check(x::Instruction::Test64 { src: src, dst: dst }, dump);
+            size = size + check(x::Instruction::Movzx8To64 { src: src, dst: dst }, dump);
             for (d: i32 in offsets) {
                 size = size + check(x::Instruction::Load64 { base: src, displacement: d, dst: dst }, dump);
                 size = size + check(x::Instruction::Store64 { src: dst, base: src, displacement: d }, dump);

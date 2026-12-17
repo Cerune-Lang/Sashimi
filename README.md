@@ -123,7 +123,7 @@ retq
 
 ## Ceruneで機械語を作る
 
-[移植計画 #2](https://github.com/Cerune-Lang/Sashimi/issues/2)の最初の例です。[x64.ceru](cerune/x64.ceru) に命令とレジスタ番号を渡すと、`encode` が1命令分のバイト列を返します。[Ribuné](https://github.com/Cerune-Lang/Ribune) が整数の計算に使う命令を試せます。
+[移植計画 #2](https://github.com/Cerune-Lang/Sashimi/issues/2)の最初の例です。[x64.ceru](cerune/x64.ceru) に命令とレジスタ番号を渡すと、`encode` が1命令分のバイト列を返します。[Ribuné](https://github.com/Cerune-Lang/Ribune) が整数の計算や分岐に使う命令を試せます。
 
 | 入力 | 機械語（16進） | 読み方 |
 | --- | --- | --- |
@@ -132,13 +132,19 @@ retq
 | `subq %rax, %r10` | `49 29 c2` | r10からraxを引く |
 | `movq %rax, 32(%rsp)` | `48 89 44 24 20` | スタック上の変数にraxの値を保存する |
 | `movq 128(%rsp), %r10` | `4c 8b 94 24 80 00 00 00` | スタック上の変数をr10に読み出す |
+| `cmpq %r10, %rax` | `4c 39 d0` | rax と r10 を比較し、結果をフラグに残す |
+| `setl %al` | `0f 9c c0` | 符号付きで rax が小さければ al に 1、ほかは 0 を入れる |
+| `movzbq %al, %rax` | `48 0f b6 c0` | al の値を rax の下位 8 ビットに残し、上位を 0 で埋める |
+| `testq %rax, %rax` | `48 85 c0` | rax が 0 かを調べる |
 | `retq` | `c3` | 呼出し元に戻る |
 
-レジスタ番号は0〜15です。範囲外なら `InvalidRegister` が最初の不正な番号を返します。加減算とメモリ転送では、先に書いたオペランドから調べます。ラベルの参照とELF64／COFFの生成は、引き続きRust版が担当します。
+`Set8` は等しい、等しくない、符号付きの大小 4 通りを扱います。8 ビットの番号 4〜7 は spl、bpl、sil、dil に対応します。たとえば `sete %spl` の先頭には `40` が必要です。これが抜けると書込み先が ah に変わります。
+
+レジスタ番号は0〜15です。範囲外なら `InvalidRegister` が最初の不正な番号を返します。2つのレジスタを使う命令は、先に書いたオペランドから調べます。ラベルの参照とELF64／COFFの生成は、引き続きRust版が担当します。
 
 `Load64` と `Store64` は、基点のレジスタに符号付き32ビットの変位を加えた位置を使います。たとえば `32(%rsp)` はrspの値から32バイト先です。変位が−128〜127なら1バイト、範囲外なら4バイトで記録します。変位0はrbpとr13のときだけ1バイト残します。
 
-リポジトリのルートでCerune 0.11.0または開発版を使います。[テスト](cerune/encoding.ceru)は上の例や不正入力を検査します。[全組合せの検査](cerune/corpus.ceru)では、16本のレジスタと7種類の変位を含む4,145命令からオペランドを読み戻し、合計22,497バイトになることをHIR・MIR・SSA・VMで確かめます。最後のコマンドで1命令ずつ出力できます。
+リポジトリのルートでCerune 0.11.0または開発版を使います。[テスト](cerune/encoding.ceru)は上の例や不正入力を検査します。[全組合せの検査](cerune/corpus.ceru)では、16本のレジスタ、6通りの条件、7種類の変位を含む5,009命令からオペランドを読み戻し、合計25,417バイトになることをHIR・MIR・SSA・VMで確かめます。最後のコマンドで1命令ずつ出力できます。
 
 ```sh
 cerune project check --manifest Cerune.toml --allow-read .

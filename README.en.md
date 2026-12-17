@@ -123,7 +123,7 @@ The `movabsq` instruction encodes to `48 b8 2a 00 00 00 00 00 00 00` (10 bytes).
 
 ## Encode instructions in Cerune
 
-The first step in [porting Sashimi to Cerune](https://github.com/Cerune-Lang/Sashimi/issues/2) covers integer instructions used by [Ribuné](https://github.com/Cerune-Lang/Ribune). Pass a typed instruction to `encode` in [x64.ceru](cerune/x64.ceru) to obtain its bytes.
+The first step in [porting Sashimi to Cerune](https://github.com/Cerune-Lang/Sashimi/issues/2) covers integer and comparison instructions used by [Ribuné](https://github.com/Cerune-Lang/Ribune). Pass a typed instruction to `encode` in [x64.ceru](cerune/x64.ceru) to obtain its bytes.
 
 | Input | Bytes (hex) | Meaning |
 | --- | --- | --- |
@@ -132,13 +132,19 @@ The first step in [porting Sashimi to Cerune](https://github.com/Cerune-Lang/Sas
 | `subq %rax, %r10` | `49 29 c2` | Subtract rax from r10 |
 | `movq %rax, 32(%rsp)` | `48 89 44 24 20` | Store rax in a stack slot |
 | `movq 128(%rsp), %r10` | `4c 8b 94 24 80 00 00 00` | Load a stack slot into r10 |
+| `cmpq %r10, %rax` | `4c 39 d0` | Compare rax with r10 and set the flags |
+| `setl %al` | `0f 9c c0` | Set al to 1 if signed rax was less than r10, otherwise 0 |
+| `movzbq %al, %rax` | `48 0f b6 c0` | Zero-extend al into rax |
+| `testq %rax, %rax` | `48 85 c0` | Test whether rax is zero |
 | `retq` | `c3` | Return to the caller |
 
-Registers are numbered 0 through 15. `InvalidRegister` reports the first invalid number, checking the source first for arithmetic and memory transfers. The Rust library still handles label references and ELF64/COFF output.
+`Set8` supports equality, inequality and four signed ordering conditions. Byte registers 4 through 7 select spl, bpl, sil and dil. For example, `sete %spl` needs a leading `40`. Omitting it changes the destination to ah.
+
+Registers are numbered 0 through 15. `InvalidRegister` reports the first invalid number, checking the first operand before the second. The Rust library still handles label references and ELF64/COFF output.
 
 `Load64` and `Store64` add a signed 32-bit displacement to a base register. For example, `32(%rsp)` addresses the byte 32 bytes above rsp. A displacement from −128 to 127 fits in one byte. Larger magnitudes outside that range take four bytes. Zero takes one byte for rbp and r13 and is omitted for all other bases.
 
-Run these commands from the repository root with Cerune 0.11.0 or a development build. [Example tests](cerune/encoding.ceru) check exact bytes and invalid operands. [The full register test](cerune/corpus.ceru) reads back operands for 4,145 instructions covering 16 registers and seven displacements and checks the 22,497-byte total on HIR, MIR, SSA and VM. The last command prints one row per instruction.
+Run these commands from the repository root with Cerune 0.11.0 or a development build. [Example tests](cerune/encoding.ceru) check exact bytes and invalid operands. [The full register test](cerune/corpus.ceru) reads back operands for 5,009 instructions covering 16 registers, six conditions and seven displacements and checks the 25,417-byte total on HIR, MIR, SSA and VM. The last command prints one row per instruction.
 
 ```sh
 cerune project check --manifest Cerune.toml --allow-read .
