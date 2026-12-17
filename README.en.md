@@ -130,11 +130,15 @@ The first step in [porting Sashimi to Cerune](https://github.com/Cerune-Lang/Sas
 | `movabsq $5, %r10` | `49 ba 05 00 00 00 00 00 00 00` | Load 5 into r10 using an eight-byte little-endian immediate |
 | `addq %r10, %rax` | `4c 01 d0` | Add r10 to rax |
 | `subq %rax, %r10` | `49 29 c2` | Subtract rax from r10 |
+| `movq %rax, 32(%rsp)` | `48 89 44 24 20` | Store rax in a stack slot |
+| `movq 128(%rsp), %r10` | `4c 8b 94 24 80 00 00 00` | Load a stack slot into r10 |
 | `retq` | `c3` | Return to the caller |
 
-Registers are numbered 0 through 15. `InvalidRegister` reports the first invalid number, checking the source first for addition and subtraction. The Rust library still handles label references and ELF64/COFF output.
+Registers are numbered 0 through 15. `InvalidRegister` reports the first invalid number, checking the source first for arithmetic and memory transfers. The Rust library still handles label references and ELF64/COFF output.
 
-Run these commands from the repository root with Cerune 0.11.0 or a development build. [Example tests](cerune/encoding.ceru) check exact bytes and invalid operands. [The full register test](cerune/corpus.ceru) reads back operands for 561 instructions across all 16 registers and checks the 2,017-byte total on HIR, MIR, SSA and VM. The last command prints one row per instruction.
+`Load64` and `Store64` add a signed 32-bit displacement to a base register. For example, `32(%rsp)` addresses the byte 32 bytes above rsp. A displacement from −128 to 127 fits in one byte. Larger magnitudes outside that range take four bytes. Zero takes one byte for rbp and r13 and is omitted for all other bases.
+
+Run these commands from the repository root with Cerune 0.11.0 or a development build. [Example tests](cerune/encoding.ceru) check exact bytes and invalid operands. [The full register test](cerune/corpus.ceru) reads back operands for 4,145 instructions covering 16 registers and seven displacements and checks the 22,497-byte total on HIR, MIR, SSA and VM. The last command prints one row per instruction.
 
 ```sh
 cerune project check --manifest Cerune.toml --allow-read .

@@ -1,6 +1,8 @@
 // Register numbers follow x86 encoding order (0 = rax, 8 = r8, 15 = r15).
 pub enum Instruction {
     MovAbs64 { value: u64, dst: u8 },
+    Load64 { base: u8, displacement: i32, dst: u8 },
+    Store64 { src: u8, base: u8, displacement: i32 },
     Add64 { src: u8, dst: u8 },
     Sub64 { src: u8, dst: u8 },
     Ret
@@ -24,6 +26,37 @@ fn mov_abs(value: u64, dst: u8) -> Encoding {
     return Encoding::Bytes { data: data };
 }
 
+// The register operand occupies ModR/M.reg for both directions of movq.
+fn memory(opcode: u8, reg: u8, base: u8, displacement: i32) -> Encoding {
+    if reg > 15 { return Encoding::InvalidRegister { number: reg }; }
+    if base > 15 { return Encoding::InvalidRegister { number: base }; }
+    low: u8 = base & 7;
+    mut mode: u8 = 0;
+    mut width: = 0;
+    // Mode 00 with r/m=5 means RIP-relative. Encode 0(%rbp) and 0(%r13) with disp8.
+    if displacement < -128 || displacement > 127 {
+        mode = 128;
+        width = 4;
+    } else if displacement != 0 || low == 5 {
+        mode = 64;
+        width = 1;
+    }
+    mut start: = 3;
+    if low == 4 { start = 4; }
+    mut data: = array_repeat::<u8>(0u8, start + width);
+    data[0] = 72u8 | ((reg >> 3) << 2) | (base >> 3);
+    data[1] = opcode;
+    data[2] = mode | ((reg & 7) << 3) | low;
+    if low == 4 { data[3] = 36; } // SIB, no index, base rsp or r12
+    mut bits: i64 = i64(displacement);
+    if bits < 0 { bits = bits + 4294967296; }
+    for (mut i: = 0; i < width; i = i + 1) {
+        data[start + i] = u8(bits & 255);
+        bits = bits >> 8;
+    }
+    return Encoding::Bytes { data: data };
+}
+
 fn binary(opcode: u8, src: u8, dst: u8) -> Encoding {
     if src > 15 { return Encoding::InvalidRegister { number: src }; }
     if dst > 15 { return Encoding::InvalidRegister { number: dst }; }
@@ -36,6 +69,13 @@ fn binary(opcode: u8, src: u8, dst: u8) -> Encoding {
 pub fn encode(op: Instruction) -> Encoding {
     match op {
         Instruction::MovAbs64 { value: value, dst: dst } => { return mov_abs(value, dst); },
+        Instruction::Load64 { base: base, displacement: disp, dst: dst } => {
+            if base > 15 { return Encoding::InvalidRegister { number: base }; }
+            return memory(139u8, dst, base, disp);
+        },
+        Instruction::Store64 { src: src, base: base, displacement: disp } => {
+            return memory(137u8, src, base, disp);
+        },
         Instruction::Add64 { src: src, dst: dst } => { return binary(1u8, src, dst); },
         Instruction::Sub64 { src: src, dst: dst } => { return binary(41u8, src, dst); },
         Instruction::Ret {} => { return Encoding::Bytes { data: array_copy([195u8]) }; },
