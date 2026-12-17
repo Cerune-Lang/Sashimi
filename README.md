@@ -121,6 +121,27 @@ retq
 `artifact.entries`に入るのは、**Sashimiが生成したObjectのセクション内オフセット**です。Objectファイル内の絶対位置やリンク後アドレスではありません。単一命令だけを扱う[`typed` API](docs/design/typed-instructions.ja.md)と、分岐・再配置を含む[`examples/program.rs`](examples/program.rs)も参照してください。
 
 
+## Ceruneで機械語を作る
+
+[移植計画 #2](https://github.com/Cerune-Lang/Sashimi/issues/2)の最初の例です。[x64.ceru](cerune/x64.ceru) に命令とレジスタ番号を渡すと、`encode` が1命令分のバイト列を返します。[Ribuné](https://github.com/Cerune-Lang/Ribune) が整数の計算に使う命令を試せます。
+
+| 入力 | 機械語（16進） | 読み方 |
+| --- | --- | --- |
+| `movabsq $5, %r10` | `49 ba 05 00 00 00 00 00 00 00` | 5を下位バイトから8バイトで表し、r10に入れる |
+| `addq %r10, %rax` | `4c 01 d0` | raxにr10を足す |
+| `subq %rax, %r10` | `49 29 c2` | r10からraxを引く |
+| `retq` | `c3` | 呼出し元に戻る |
+
+レジスタ番号は0〜15です。範囲外なら `InvalidRegister` が最初の不正な番号を返します。加減算では演算の入力元から調べます。ラベルの参照とELF64／COFFの生成は、引き続きRust版が担当します。
+
+リポジトリのルートでCerune 0.11.0または開発版を使います。[テスト](cerune/encoding.ceru)は上の例や不正入力を検査します。[全組合せの検査](cerune/corpus.ceru)では、16本のレジスタを使う561命令からオペランドを読み戻し、合計2,017バイトになることをHIR・MIR・SSA・VMで確かめます。最後のコマンドで1命令ずつ出力できます。
+
+```sh
+cerune project check --manifest Cerune.toml --allow-read .
+cerune project test --manifest Cerune.toml --tests Cerune.test.toml --allow-read .
+cerune run cerune/corpus.ceru -- --dump
+```
+
 ## 対応範囲と制限
 
 | 項目 | 現状 |
