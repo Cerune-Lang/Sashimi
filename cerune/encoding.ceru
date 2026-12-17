@@ -1,0 +1,24 @@
+import "x64.ceru" as x;
+
+fn show(op: x::Instruction) -> void {
+    match x::encode(op) {
+        x::Encoding::Bytes { data: data } => { print(data); },
+        x::Encoding::InvalidRegister { number: id } => { print(id); },
+    }
+}
+
+fn main() -> void {
+    // Ribuné loads the accumulator in rax and the next operand in r10.
+    show(x::Instruction::MovAbs64 { value: 15u64, dst: 0u8 });
+    show(x::Instruction::MovAbs64 { value: 5u64, dst: 10u8 });
+    show(x::Instruction::Add64 { src: 10u8, dst: 0u8 });
+    show(x::Instruction::Sub64 { src: 0u8, dst: 10u8 });
+    show(x::Instruction::Sub64 { src: 15u8, dst: 8u8 });
+    show(x::Instruction::MovAbs64 { value: 81985529216486895u64, dst: 7u8 });
+    show(x::Instruction::MovAbs64 { value: 18446744073709551615u64, dst: 15u8 });
+    show(x::Instruction::Ret {});
+    show(x::Instruction::MovAbs64 { value: 0u64, dst: 16u8 });
+    show(x::Instruction::Add64 { src: 255u8, dst: 1u8 });
+    show(x::Instruction::Sub64 { src: 2u8, dst: 16u8 });
+    show(x::Instruction::Sub64 { src: 17u8, dst: 18u8 });
+}

@@ -121,6 +121,27 @@ The `movabsq` instruction encodes to `48 b8 2a 00 00 00 00 00 00 00` (10 bytes).
 `artifact.entries` stores **section-relative offsets in Sashimi's generated object**, not absolute object-file offsets or linked addresses. For more detail, see the [single-instruction `typed` API](docs/design/typed-instructions.en.md) and the full [`examples/program.rs`](examples/program.rs), which includes branches and relocations.
 
 
+## Encode instructions in Cerune
+
+The first step in [porting Sashimi to Cerune](https://github.com/Cerune-Lang/Sashimi/issues/2) covers integer instructions used by [Ribuné](https://github.com/Cerune-Lang/Ribune). Pass a typed instruction to `encode` in [x64.ceru](cerune/x64.ceru) to obtain its bytes.
+
+| Input | Bytes (hex) | Meaning |
+| --- | --- | --- |
+| `movabsq $5, %r10` | `49 ba 05 00 00 00 00 00 00 00` | Load 5 into r10 using an eight-byte little-endian immediate |
+| `addq %r10, %rax` | `4c 01 d0` | Add r10 to rax |
+| `subq %rax, %r10` | `49 29 c2` | Subtract rax from r10 |
+| `retq` | `c3` | Return to the caller |
+
+Registers are numbered 0 through 15. `InvalidRegister` reports the first invalid number, checking the source first for addition and subtraction. The Rust library still handles label references and ELF64/COFF output.
+
+Run these commands from the repository root with Cerune 0.11.0 or a development build. [Example tests](cerune/encoding.ceru) check exact bytes and invalid operands. [The full register test](cerune/corpus.ceru) reads back operands for 561 instructions across all 16 registers and checks the 2,017-byte total on HIR, MIR, SSA and VM. The last command prints one row per instruction.
+
+```sh
+cerune project check --manifest Cerune.toml --allow-read .
+cerune project test --manifest Cerune.toml --tests Cerune.test.toml --allow-read .
+cerune run cerune/corpus.ceru -- --dump
+```
+
 ## Scope and limitations
 
 | Area | Current support |

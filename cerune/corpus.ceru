@@ -1,0 +1,66 @@
+import "x64.ceru" as x;
+import "std:env" as env;
+
+// Read the fields back without using the encoder's bit shifts.
+fn matches(op: x::Instruction, borrow data: [u8]) -> bool {
+    match op {
+        x::Instruction::MovAbs64 { value: value, dst: dst } => {
+            if array_len(data) != 10 || data[0] != 72u8 + dst / 8 || data[1] != 184u8 + dst % 8 {
+                return false;
+            }
+            mut value_read: u64 = 0;
+            for (mut i: = 9; i >= 2; i = i - 1) {
+                value_read = value_read * 256 + u64(data[i]);
+            }
+            return value_read == value;
+        },
+        x::Instruction::Add64 { src: src, dst: dst } => {
+            return registers(borrow data, 1u8, src, dst);
+        },
+        x::Instruction::Sub64 { src: src, dst: dst } => {
+            return registers(borrow data, 41u8, src, dst);
+        },
+        x::Instruction::Ret {} => { return array_len(data) == 1 && data[0] == 195; },
+    }
+}
+
+fn registers(borrow data: [u8], opcode: u8, src: u8, dst: u8) -> bool {
+    if array_len(data) != 3 || data[1] != opcode || data[2] < 192 { return false; }
+    if data[0] < 72 || data[0] > 77 || data[0] % 4 > 1 { return false; }
+    read_src: u8 = ((data[0] - 72) / 4) * 8 + data[2] / 8 % 8;
+    read_dst: u8 = (data[0] % 2) * 8 + data[2] % 8;
+    return read_src == src && read_dst == dst;
+}
+
+fn check(op: x::Instruction, dump: bool) -> i64 {
+    match x::encode(op) {
+        x::Encoding::Bytes { data: data } => {
+            if !matches(op, borrow data) {
+                print(op);
+                print(data);
+            } else if dump { print(data); }
+            return array_len(data);
+        },
+        x::Encoding::InvalidRegister { number: id } => { print(op); print(id); return 0; },
+    }
+}
+
+fn main() -> void {
+    mut dump: = false;
+    match env::arg(0) {
+        env::Argument::Value { text: flag } => { dump = flag == "--dump"; },
+        env::Argument::Missing {} => {},
+    }
+    mut size: = 0;
+    for (mut dst: u8 = 0; dst < 16; dst = dst + 1) {
+        size = size + check(x::Instruction::MovAbs64 { value: 0u64, dst: dst }, dump);
+        size = size + check(x::Instruction::MovAbs64 { value: 81985529216486895u64, dst: dst }, dump);
+        size = size + check(x::Instruction::MovAbs64 { value: 18446744073709551615u64, dst: dst }, dump);
+        for (mut src: u8 = 0; src < 16; src = src + 1) {
+            size = size + check(x::Instruction::Add64 { src: src, dst: dst }, dump);
+            size = size + check(x::Instruction::Sub64 { src: src, dst: dst }, dump);
+        }
+    }
+    size = size + check(x::Instruction::Ret {}, dump);
+    if !dump { print(size); }
+}

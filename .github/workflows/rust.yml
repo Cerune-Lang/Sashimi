@@ -24,6 +24,13 @@ jobs:
         run: |
           node scripts/check-docs.cjs
           node --test scripts/check-docs.test.cjs
+      - uses: Cerune-Lang/setup-cerune@664badd0a1afaf8ac2e21f21433e4808cb8a173f
+        with:
+          version: '0.11.0'
+      - name: Check the Cerune encoder and its register tests
+        run: |
+          cerune project check --manifest Cerune.toml --allow-read .
+          cerune project test --manifest Cerune.toml --tests Cerune.test.toml --allow-read .
       - name: Check formatting
         run: cargo fmt --check
       - name: Run Rust tests

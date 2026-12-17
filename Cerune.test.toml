@@ -1,0 +1,28 @@
+schema = 1
+
+[tests.x64]
+target = "encoding"
+routes = ["hir", "mir", "ssa", "vm"]
+[tests.x64.expect]
+termination = "normal"
+stdout = """
+[72, 184, 15, 0, 0, 0, 0, 0, 0, 0]
+[73, 186, 5, 0, 0, 0, 0, 0, 0, 0]
+[76, 1, 208]
+[73, 41, 194]
+[77, 41, 248]
+[72, 191, 239, 205, 171, 137, 103, 69, 35, 1]
+[73, 191, 255, 255, 255, 255, 255, 255, 255, 255]
+[195]
+16
+255
+16
+17
+"""
+
+[tests.registers]
+target = "corpus"
+routes = ["hir", "mir", "ssa", "vm"]
+[tests.registers.expect]
+termination = "normal"
+stdout = "2017\n"

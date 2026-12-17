@@ -1,0 +1,19 @@
+schema = 1
+
+[project]
+name = "sashimi"
+
+[sources]
+roots = ["cerune"]
+
+[targets.x64]
+kind = "library"
+entry = "cerune/x64.ceru"
+
+[targets.encoding]
+kind = "test"
+entry = "cerune/encoding.ceru"
+
+[targets.corpus]
+kind = "test"
+entry = "cerune/corpus.ceru"
