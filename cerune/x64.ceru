@@ -1,3 +1,5 @@
+pub enum Condition { Equal, NotEqual, Less, LessEqual, Greater, GreaterEqual }
+
 // Register numbers follow x86 encoding order (0 = rax, 8 = r8, 15 = r15).
 pub enum Instruction {
     MovAbs64 { value: u64, dst: u8 },
@@ -5,6 +7,10 @@ pub enum Instruction {
     Store64 { src: u8, base: u8, displacement: i32 },
     Add64 { src: u8, dst: u8 },
     Sub64 { src: u8, dst: u8 },
+    Cmp64 { src: u8, dst: u8 },
+    Test64 { src: u8, dst: u8 },
+    Set8 { condition: Condition, dst: u8 },
+    Movzx8To64 { src: u8, dst: u8 },
     Ret
 }
 
@@ -66,6 +72,36 @@ fn binary(opcode: u8, src: u8, dst: u8) -> Encoding {
     return Encoding::Bytes { data: array_copy([rex, opcode, modrm]) };
 }
 
+fn set_opcode(condition: Condition) -> u8 {
+    match condition {
+        Condition::Equal {} => { return 148u8; },
+        Condition::NotEqual {} => { return 149u8; },
+        Condition::Less {} => { return 156u8; },
+        Condition::LessEqual {} => { return 158u8; },
+        Condition::Greater {} => { return 159u8; },
+        Condition::GreaterEqual {} => { return 157u8; },
+    }
+}
+
+// Byte registers 4..7 mean spl, bpl, sil and dil. Without a REX prefix,
+// the same three bits would select ah, ch, dh and bh.
+fn set_low(condition: Condition, dst: u8) -> Encoding {
+    if dst > 15 { return Encoding::InvalidRegister { number: dst }; }
+    op: = set_opcode(condition);
+    rm: u8 = 192u8 | (dst & 7);
+    if dst < 4 { return Encoding::Bytes { data: array_copy([15u8, op, rm]) }; }
+    rex: u8 = 64u8 | (dst >> 3);
+    return Encoding::Bytes { data: array_copy([rex, 15u8, op, rm]) };
+}
+
+fn zero_extend(src: u8, dst: u8) -> Encoding {
+    if src > 15 { return Encoding::InvalidRegister { number: src }; }
+    if dst > 15 { return Encoding::InvalidRegister { number: dst }; }
+    rex: u8 = 72u8 | ((dst >> 3) << 2) | (src >> 3);
+    modrm: u8 = 192u8 | ((dst & 7) << 3) | (src & 7);
+    return Encoding::Bytes { data: array_copy([rex, 15u8, 182u8, modrm]) };
+}
+
 pub fn encode(op: Instruction) -> Encoding {
     match op {
         Instruction::MovAbs64 { value: value, dst: dst } => { return mov_abs(value, dst); },
@@ -78,6 +114,10 @@ pub fn encode(op: Instruction) -> Encoding {
         },
         Instruction::Add64 { src: src, dst: dst } => { return binary(1u8, src, dst); },
         Instruction::Sub64 { src: src, dst: dst } => { return binary(41u8, src, dst); },
+        Instruction::Cmp64 { src: src, dst: dst } => { return binary(57u8, src, dst); },
+        Instruction::Test64 { src: src, dst: dst } => { return binary(133u8, src, dst); },
+        Instruction::Set8 { condition: condition, dst: dst } => { return set_low(condition, dst); },
+        Instruction::Movzx8To64 { src: src, dst: dst } => { return zero_extend(src, dst); },
         Instruction::Ret {} => { return Encoding::Bytes { data: array_copy([195u8]) }; },
     }
 }

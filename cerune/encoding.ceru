@@ -20,6 +20,13 @@ fn main() -> void {
     show(x::Instruction::Load64 { base: 4u8, displacement: 128, dst: 10u8 });
     show(x::Instruction::Load64 { base: 13u8, displacement: 0, dst: 0u8 });
     show(x::Instruction::Store64 { src: 9u8, base: 12u8, displacement: -128 });
+    show(x::Instruction::Cmp64 { src: 10u8, dst: 0u8 });
+    show(x::Instruction::Set8 { condition: x::Condition::Less {}, dst: 0u8 });
+    show(x::Instruction::Movzx8To64 { src: 0u8, dst: 0u8 });
+    show(x::Instruction::Test64 { src: 0u8, dst: 0u8 });
+    show(x::Instruction::Set8 { condition: x::Condition::Equal {}, dst: 4u8 });
+    show(x::Instruction::Set8 { condition: x::Condition::NotEqual {}, dst: 15u8 });
+    show(x::Instruction::Movzx8To64 { src: 12u8, dst: 10u8 });
     show(x::Instruction::Ret {});
     show(x::Instruction::MovAbs64 { value: 0u64, dst: 16u8 });
     show(x::Instruction::Add64 { src: 255u8, dst: 1u8 });
@@ -29,4 +36,9 @@ fn main() -> void {
     show(x::Instruction::Load64 { base: 4u8, displacement: 32, dst: 255u8 });
     show(x::Instruction::Store64 { src: 17u8, base: 16u8, displacement: 0 });
     show(x::Instruction::Store64 { src: 1u8, base: 18u8, displacement: 0 });
+    show(x::Instruction::Cmp64 { src: 16u8, dst: 17u8 });
+    show(x::Instruction::Test64 { src: 0u8, dst: 18u8 });
+    show(x::Instruction::Set8 { condition: x::Condition::Equal {}, dst: 255u8 });
+    show(x::Instruction::Movzx8To64 { src: 17u8, dst: 18u8 });
+    show(x::Instruction::Movzx8To64 { src: 0u8, dst: 16u8 });
 }
