@@ -20,8 +20,36 @@ fn matches(op: x::Instruction, borrow data: [u8]) -> bool {
         x::Instruction::Sub64 { src: src, dst: dst } => {
             return registers(borrow data, 41u8, src, dst);
         },
+        x::Instruction::Load64 { base: base, displacement: d, dst: dst } => {
+            return address(borrow data, 139u8, dst, base, d);
+        },
+        x::Instruction::Store64 { src: src, base: base, displacement: d } => {
+            return address(borrow data, 137u8, src, base, d);
+        },
         x::Instruction::Ret {} => { return array_len(data) == 1 && data[0] == 195; },
     }
+}
+
+fn address(borrow data: [u8], opcode: u8, reg: u8, base: u8, d: i32) -> bool {
+    if array_len(data) < 3 || data[1] != opcode || data[2] >= 192 { return false; }
+    if data[0] < 72 || data[0] > 77 || data[0] % 4 > 1 { return false; }
+    if (data[0] - 72) / 4 * 8 + data[2] / 8 % 8 != reg { return false; }
+    if data[0] % 2 * 8 + data[2] % 8 != base { return false; }
+    mut start: = 3;
+    if data[2] % 8 == 4 {
+        if array_len(data) < 4 || data[3] != 36 { return false; }
+        start = 4;
+    }
+    mode: u8 = data[2] / 64;
+    if mode == 0 { return array_len(data) == start && base % 8 != 5 && d == 0; }
+    width: = array_len(data) - start;
+    if (mode == 1 && width != 1) || (mode == 2 && width != 4) { return false; }
+    mut value: i64 = 0;
+    if data[start + width - 1] >= 128 { value = -1; }
+    for (mut i: = width; i > 0; i = i - 1) {
+        value = value * 256 + i64(data[start + i - 1]);
+    }
+    return value == i64(d);
 }
 
 fn registers(borrow data: [u8], opcode: u8, src: u8, dst: u8) -> bool {
@@ -51,6 +79,7 @@ fn main() -> void {
         env::Argument::Value { text: flag } => { dump = flag == "--dump"; },
         env::Argument::Missing {} => {},
     }
+    offsets: [i32; 7] = [-2147483648, -129, -128, 0, 127, 128, 2147483647];
     mut size: = 0;
     for (mut dst: u8 = 0; dst < 16; dst = dst + 1) {
         size = size + check(x::Instruction::MovAbs64 { value: 0u64, dst: dst }, dump);
@@ -59,6 +88,10 @@ fn main() -> void {
         for (mut src: u8 = 0; src < 16; src = src + 1) {
             size = size + check(x::Instruction::Add64 { src: src, dst: dst }, dump);
             size = size + check(x::Instruction::Sub64 { src: src, dst: dst }, dump);
+            for (d: i32 in offsets) {
+                size = size + check(x::Instruction::Load64 { base: src, displacement: d, dst: dst }, dump);
+                size = size + check(x::Instruction::Store64 { src: dst, base: src, displacement: d }, dump);
+            }
         }
     }
     size = size + check(x::Instruction::Ret {}, dump);
