@@ -144,12 +144,17 @@ Registers are numbered 0 through 15. `InvalidRegister` reports the first invalid
 
 `Load64` and `Store64` add a signed 32-bit displacement to a base register. For example, `32(%rsp)` addresses the byte 32 bytes above rsp. A displacement from −128 to 127 fits in one byte. Larger magnitudes outside that range take four bytes. Zero takes one byte for rbp and r13 and is omitted for all other bases.
 
-Run these commands from the repository root with Cerune 0.11.0 or a development build. [Example tests](cerune/encoding.ceru) check exact bytes and invalid operands. [The full register test](cerune/corpus.ceru) reads back operands for 5,009 instructions covering 16 registers, six conditions and seven displacements and checks the 25,417-byte total on HIR, MIR, SSA and VM. The last command prints one row per instruction.
+Run these commands from the repository root with Cerune 0.11.0 or a development build. [Example tests](cerune/encoding.ceru) check exact bytes and invalid operands.
+
+[The register test](cerune/corpus.ceru) decodes 5,009 instructions using all 16 registers, six conditions and seven displacements. `project test` runs four destination ranges on HIR, MIR, SSA and VM. Each range has its own 10-second deadline, which also applies to debug builds. The ranges produce 6,336, 6,360, 6,360 and 6,361 bytes in order. The final range includes `ret`.
+
+Run `cerune run cerune/corpus.ceru` for the total of 25,417 bytes. `--dump` prints one row per instruction. To inspect a single range, add `0-3`, `4-7`, `8-11` or `12-15` before `--dump`.
 
 ```sh
 cerune project check --manifest Cerune.toml --allow-read .
 cerune project test --manifest Cerune.toml --tests Cerune.test.toml --allow-read .
 cerune run cerune/corpus.ceru -- --dump
+cerune run cerune/corpus.ceru -- 4-7 --dump
 ```
 
 ## Scope and limitations

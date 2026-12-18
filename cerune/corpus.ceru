@@ -104,14 +104,34 @@ fn check(op: x::Instruction, dump: bool) -> i64 {
 }
 
 fn main() -> void {
+    // Each group covers four destinations and every source register.
+    mut first: u8 = 0;
+    mut limit: u8 = 16;
     mut dump: = false;
     match env::arg(0) {
-        env::Argument::Value { text: flag } => { dump = flag == "--dump"; },
+        env::Argument::Value { text: flag } => {
+            if flag == "--dump" { dump = true; }
+            else {
+                if flag == "0-3" { first = 0; }
+                else if flag == "4-7" { first = 4; }
+                else if flag == "8-11" { first = 8; }
+                else if flag == "12-15" { first = 12; }
+                else { print("expected 0-3, 4-7, 8-11, 12-15 or --dump"); return; }
+                limit = first + 4;
+                match env::arg(1) {
+                    env::Argument::Value { text: option } => {
+                        if option != "--dump" { print("expected --dump"); return; }
+                        dump = true;
+                    },
+                    env::Argument::Missing {} => {},
+                }
+            }
+        },
         env::Argument::Missing {} => {},
     }
     offsets: [i32; 7] = [-2147483648, -129, -128, 0, 127, 128, 2147483647];
     mut size: = 0;
-    for (mut dst: u8 = 0; dst < 16; dst = dst + 1) {
+    for (mut dst: u8 = first; dst < limit; dst = dst + 1) {
         size = size + check(x::Instruction::MovAbs64 { value: 0u64, dst: dst }, dump);
         size = size + check(x::Instruction::MovAbs64 { value: 81985529216486895u64, dst: dst }, dump);
         size = size + check(x::Instruction::MovAbs64 { value: 18446744073709551615u64, dst: dst }, dump);
@@ -133,6 +153,10 @@ fn main() -> void {
             }
         }
     }
-    size = size + check(x::Instruction::Ret {}, dump);
-    if !dump { print(size); }
+    // The final ret follows destination 15, including in the full dump.
+    if limit == 16 { size = size + check(x::Instruction::Ret {}, dump); }
+    if !dump {
+        if limit - first == 4 { print(first); print(limit - 1); }
+        print(size);
+    }
 }

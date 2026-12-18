@@ -40,9 +40,34 @@ stdout = """
 16
 """
 
-[tests.registers]
+[tests.registers-0-3]
 target = "corpus"
 routes = ["hir", "mir", "ssa", "vm"]
-[tests.registers.expect]
+args = ["0-3"]
+[tests.registers-0-3.expect]
 termination = "normal"
-stdout = "25417\n"
+stdout = "0\n3\n6336\n"
+
+[tests.registers-4-7]
+target = "corpus"
+routes = ["hir", "mir", "ssa", "vm"]
+args = ["4-7"]
+[tests.registers-4-7.expect]
+termination = "normal"
+stdout = "4\n7\n6360\n"
+
+[tests.registers-8-11]
+target = "corpus"
+routes = ["hir", "mir", "ssa", "vm"]
+args = ["8-11"]
+[tests.registers-8-11.expect]
+termination = "normal"
+stdout = "8\n11\n6360\n"
+
+[tests.registers-12-15]
+target = "corpus"
+routes = ["hir", "mir", "ssa", "vm"]
+args = ["12-15"]
+[tests.registers-12-15.expect]
+termination = "normal"
+stdout = "12\n15\n6361\n"
