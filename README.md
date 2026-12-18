@@ -144,12 +144,17 @@ retq
 
 `Load64` と `Store64` は、基点のレジスタに符号付き32ビットの変位を加えた位置を使います。たとえば `32(%rsp)` はrspの値から32バイト先です。変位が−128〜127なら1バイト、範囲外なら4バイトで記録します。変位0はrbpとr13のときだけ1バイト残します。
 
-リポジトリのルートでCerune 0.11.0または開発版を使います。[テスト](cerune/encoding.ceru)は上の例や不正入力を検査します。[全組合せの検査](cerune/corpus.ceru)では、16本のレジスタ、6通りの条件、7種類の変位を含む5,009命令からオペランドを読み戻し、合計25,417バイトになることをHIR・MIR・SSA・VMで確かめます。最後のコマンドで1命令ずつ出力できます。
+リポジトリのルートでCerune 0.11.0または開発版を使います。[テスト](cerune/encoding.ceru)は上の例や不正入力を検査します。
+
+[全組合せの検査](cerune/corpus.ceru)は、16本のレジスタ、6通りの条件、7種類の変位を含む5,009命令からオペランドを読み戻します。`project test` ではデバッグ版でも各経路の制限時間（1件10秒）に収まるよう、書込み先などに使う `dst` を4本ずつ指定します。HIR・MIR・SSA・VM で順に6,336、6,360、6,360、6,361バイトを確認します。最後の組には `ret` も含みます。
+
+`cerune run cerune/corpus.ceru` は合計の25,417バイトを表示します。`--dump` は1命令ずつ出力します。1組だけ調べるときは `--dump` の前に `0-3`、`4-7`、`8-11`、`12-15` のいずれかを指定します。
 
 ```sh
 cerune project check --manifest Cerune.toml --allow-read .
 cerune project test --manifest Cerune.toml --tests Cerune.test.toml --allow-read .
 cerune run cerune/corpus.ceru -- --dump
+cerune run cerune/corpus.ceru -- 4-7 --dump
 ```
 
 ## 対応範囲と制限
