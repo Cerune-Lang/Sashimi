@@ -11,8 +11,8 @@ use super::Target;
 use crate::diagnostic::Diagnostic;
 
 #[derive(Debug)]
-struct Symbol {
-    name: String,
+struct Symbol<'a> {
+    name: std::borrow::Cow<'a, str>,
     section: Option<usize>,
     offset: usize,
     global: bool,
@@ -26,11 +26,11 @@ pub(crate) struct Fixup {
     call: bool,
 }
 
-struct Object {
+struct Object<'a> {
     sections: [Vec<u8>; 3],
     alignments: [usize; 3],
     include_data: bool,
-    symbols: Vec<Symbol>,
+    symbols: Vec<Symbol<'a>>,
     relocations: Vec<Fixup>,
 }
 

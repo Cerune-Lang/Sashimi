@@ -202,14 +202,14 @@ impl Program {
         }
     }
 }
-struct Layout {
-    object: Object,
+struct Layout<'a> {
+    object: Object<'a>,
     entries: Vec<EntryLocation>,
     symbols: Vec<SymbolLocation>,
     references: Vec<Reference>,
 }
 
-fn layout(program: &Program) -> Result<Layout, ProgramDiagnostic> {
+fn layout(program: &Program) -> Result<Layout<'_>, ProgramDiagnostic> {
     let error = |phase, entry, symbol, message| program.error(phase, entry, symbol, message);
     let mut names = BTreeSet::new();
     for (i, symbol) in program.symbols.iter().enumerate() {
@@ -229,15 +229,16 @@ fn layout(program: &Program) -> Result<Layout, ProgramDiagnostic> {
             ));
         }
     }
+    drop(names);
     let mut object = Object {
         sections: [vec![], vec![], vec![]],
         alignments: [16; 3],
         include_data: false,
-        symbols: vec![],
+        symbols: Vec::with_capacity(program.symbols.len()),
         relocations: vec![],
     };
     let mut current = None;
-    let mut entries = Vec::new();
+    let mut entries = Vec::with_capacity(program.entries.len());
     let mut symbols = program
         .symbols
         .iter()
@@ -410,7 +411,7 @@ fn layout(program: &Program) -> Result<Layout, ProgramDiagnostic> {
             ));
         }
         object.symbols.push(super::Symbol {
-            name: symbol.name.clone(),
+            name: symbol.name.as_str().into(),
             global: symbol.linkage != Linkage::Local,
             section: symbols[i].position.map(|p| p.section.index()),
             offset: symbols[i].position.map_or(0, |p| p.offset as usize),
@@ -418,7 +419,7 @@ fn layout(program: &Program) -> Result<Layout, ProgramDiagnostic> {
     }
     object
         .symbols
-        .sort_by(|a, b| (a.global, &a.name).cmp(&(b.global, &b.name)));
+        .sort_unstable_by(|a, b| (a.global, &a.name).cmp(&(b.global, &b.name)));
     let mut references = Vec::new();
     for (entry, symbol, branch, mut fixup) in pending {
         let position = symbols[symbol.0].position;
