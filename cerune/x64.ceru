@@ -19,7 +19,8 @@ pub enum Instruction {
     Jump32 { displacement: i32 },
     JumpIf8 { condition: Condition, displacement: i8 },
     JumpIf32 { condition: Condition, displacement: i32 },
-    Call32 { displacement: i32 }
+    Call32 { displacement: i32 },
+    Test32 { src: u8, dst: u8 }
 }
 
 pub enum Encoding {
@@ -70,12 +71,16 @@ fn memory(opcode: u8, reg: u8, base: u8, displacement: i32) -> Encoding {
     return Encoding::Bytes { data: data };
 }
 
-fn binary(opcode: u8, src: u8, dst: u8) -> Encoding {
+fn binary(opcode: u8, src: u8, dst: u8, wide: bool) -> Encoding {
     if src > 15 { return Encoding::InvalidRegister { number: src }; }
     if dst > 15 { return Encoding::InvalidRegister { number: dst }; }
-    // REX.W=1, REX.R extends reg (src), REX.B extends r/m (dst).
-    rex: u8 = 72u8 | ((src >> 3) << 2) | (dst >> 3);
     modrm: u8 = 192u8 | ((src & 7) << 3) | (dst & 7);
+    // 32-bit operands need REX only for registers 8..15.
+    if !wide && src < 8 && dst < 8 {
+        return Encoding::Bytes { data: array_copy([opcode, modrm]) };
+    }
+    mut rex: u8 = 64u8 | ((src >> 3) << 2) | (dst >> 3);
+    if wide { rex = rex | 8; }
     return Encoding::Bytes { data: array_copy([rex, opcode, modrm]) };
 }
 
@@ -149,8 +154,8 @@ pub fn encode(op: Instruction) -> Encoding {
         Instruction::Store64 { src: src, base: base, displacement: disp } => {
             return memory(137u8, src, base, disp);
         },
-        Instruction::Add64 { src: src, dst: dst } => { return binary(1u8, src, dst); },
-        Instruction::Sub64 { src: src, dst: dst } => { return binary(41u8, src, dst); },
+        Instruction::Add64 { src: src, dst: dst } => { return binary(1u8, src, dst, true); },
+        Instruction::Sub64 { src: src, dst: dst } => { return binary(41u8, src, dst, true); },
         Instruction::SignedMul64 { src: src, dst: dst } => { return extended_binary(175u8, src, dst); },
         Instruction::SignExtendRax {} => { return Encoding::Bytes { data: array_copy([72u8, 153u8]) }; },
         Instruction::SignedDiv64 { divisor: reg } => {
@@ -160,8 +165,9 @@ pub fn encode(op: Instruction) -> Encoding {
             modrm: u8 = 248u8 | (reg & 7);
             return Encoding::Bytes { data: array_copy([rex, 247u8, modrm]) };
         },
-        Instruction::Cmp64 { src: src, dst: dst } => { return binary(57u8, src, dst); },
-        Instruction::Test64 { src: src, dst: dst } => { return binary(133u8, src, dst); },
+        Instruction::Cmp64 { src: src, dst: dst } => { return binary(57u8, src, dst, true); },
+        Instruction::Test32 { src: src, dst: dst } => { return binary(133u8, src, dst, false); },
+        Instruction::Test64 { src: src, dst: dst } => { return binary(133u8, src, dst, true); },
         Instruction::Set8 { condition: condition, dst: dst } => { return set_low(condition, dst); },
         Instruction::Movzx8To64 { src: src, dst: dst } => { return extended_binary(182u8, src, dst); },
         Instruction::Jump8 { displacement: d } => { return short_branch(235u8, d); },

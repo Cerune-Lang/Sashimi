@@ -143,6 +143,8 @@ The first step in [porting Sashimi to Cerune](https://github.com/Cerune-Lang/Sas
 
 Use `SignedMul64` for the two-register form of multiplication. `SignExtendRax` and `SignedDiv64` each encode one instruction. [Ribuné](https://github.com/Cerune-Lang/Ribune/blob/ae38da60006c3e05b18f8e0aa4412a9f87c8a31e/src/x64.ceru) checks for a zero divisor and for the minimum `i64` divided by −1 before running those two instructions in order.
 
+`Test32` updates flags from the low 32 bits of two registers. Ribuné checks for failure with `testl %eax, %eax` (`85 c0`) after printing and `testl %edx, %edx` (`85 d2`) after returning from a function. A REX prefix is needed only when either register is numbered 8 through 15.
+
 `Set8`, `JumpIf8` and `JumpIf32` share nine conditions. These cover equality and inequality, four signed orderings, unsigned `Above` and `AboveEqual`, and signed `Overflow`. Byte registers 4 through 7 select spl, bpl, sil and dil. For example, `sete %spl` needs a leading `40`. Omitting it changes the destination to ah.
 
 The caller chooses a form and supplies `displacement`, measured in bytes from the end of the instruction to the target. A jump starting at 100 and targeting 112 takes `10` in `Jump8` (112 − 102) and `7` in `Jump32` (112 − 105).
@@ -159,9 +161,9 @@ Registers are numbered 0 through 15. `InvalidRegister` reports the first invalid
 
 Run these commands from the repository root with Cerune 0.11.0 or a development build. [Example tests](cerune/encoding.ceru) check exact bytes and invalid operands.
 
-[The instruction test](cerune/corpus.ceru) decodes 5,479 instructions covering 16 registers and nine conditions. The last group includes 149 jumps and calls, with displacements at both ends of the `i8` and `i32` ranges. `project test` runs four groups on HIR, MIR, SSA and VM. The groups produce 6,640, 6,676, 6,676 and 7,355 bytes respectively.
+[The instruction test](cerune/corpus.ceru) decodes 5,735 instructions covering 16 registers and nine conditions. The last group includes 149 jumps and calls, with displacements at both ends of the `i8` and `i32` ranges. `project test` runs four groups on HIR, MIR, SSA and VM. The groups produce 6,800, 6,836, 6,868 and 7,547 bytes respectively.
 
-Run `cerune run cerune/corpus.ceru` for the total of 27,347 bytes. `--dump` prints one row per instruction. To inspect a single range, add `0-3`, `4-7`, `8-11` or `12-15` before `--dump`.
+Run `cerune run cerune/corpus.ceru` for the total of 28,051 bytes. `--dump` prints one row per instruction. To inspect a single range, add `0-3`, `4-7`, `8-11` or `12-15` before `--dump`.
 
 ```sh
 cerune project check --manifest Cerune.toml --allow-read .
