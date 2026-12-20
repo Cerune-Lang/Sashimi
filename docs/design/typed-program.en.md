@@ -35,7 +35,22 @@ Symbol names follow `[A-Za-z_.][A-Za-z0-9_.]*`, excluding a lone `.`. Duplicate 
 
 References to Text definitions within the Program resolve locally. Global means export visibility, not link-time interposition by another definition. Whether external-data RIP references work with PIE also depends on linker/layout; GOT/TLS are unsupported.
 
-The legacy `assemble(&str, Target)` retains diagnostics and output. Its external jmp still uses PC32. PLT32 and PIE execution coverage apply to the new Program route.
+For a `jmp` to an external function, the legacy `assemble(&str, Target)` uses PC32 in ELF. Typed `Program` input produces PLT32, which the tests also link and run as a PIE.
+
+### Symbol numbers used by the linker
+
+The [relocation test](../../src/object/tests.rs) reads data addresses and calls the external function `api` twice. Sashimi currently lists local symbols first, followed by exported and external symbols. It sorts each group by name and uses binary search to find each reference.
+
+| Symbol | Definition | ELF index | COFF index |
+| --- | --- | ---: | ---: |
+| `middle` | Local data | 1 | 0 |
+| `zebra` | Local data | 2 | 1 |
+| `api` | External function | 3 | 2 |
+| `apple` | Exported data | 4 | 3 |
+
+ELF reserves index 0 for a null entry. Both calls to `api` therefore use index 3 in ELF and index 2 in COFF.
+
+The current encoder accepts up to 1,000,000 symbols. If the count exceeds this limit, the diagnostic includes both numbers. If a section is too large, the diagnostic identifies the section by index and gives its size in bytes.
 
 ## Reading provenance
 

@@ -102,6 +102,7 @@ pub(super) fn assemble(assembly: &str) -> Result<Object, String> {
         result.map_err(|e| format!("assembly line {}: {e} ({line})", number + 1))?;
     }
     let mut relocations = Vec::<Fixup>::new();
+    let mut externals = BTreeSet::new();
     for fixup in fixups {
         if let Some(&(section, offset)) = symbols.get(&fixup.symbol) {
             if section == 0 {
@@ -114,6 +115,8 @@ pub(super) fn assemble(assembly: &str) -> Result<Object, String> {
             }
         } else if fixup.symbol.starts_with(".L") || fixup.symbol.starts_with("cerune_") {
             return Err(format!("unresolved internal label {}", fixup.symbol));
+        } else {
+            externals.insert(fixup.symbol.clone());
         }
         relocations.push(fixup);
     }
@@ -126,16 +129,12 @@ pub(super) fn assemble(assembly: &str) -> Result<Object, String> {
             offset,
         })
         .collect();
-    for relocation in &relocations {
-        if !all.iter().any(|s| s.name == relocation.symbol) {
-            all.push(Symbol {
-                name: relocation.symbol.clone(),
-                section: None,
-                offset: 0,
-                global: true,
-            });
-        }
-    }
+    all.extend(externals.into_iter().map(|name| Symbol {
+        name,
+        section: None,
+        offset: 0,
+        global: true,
+    }));
     all.sort_by(|a, b| (a.global, &a.name).cmp(&(b.global, &b.name)));
     Ok(Object {
         alignments: [16; 3],

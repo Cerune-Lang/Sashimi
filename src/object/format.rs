@@ -13,20 +13,49 @@ fn string(table: &mut Vec<u8>, name: &str) -> u64 {
     offset
 }
 
-pub(super) fn write(object: &Object, target: Target) -> Result<Vec<u8>, String> {
-    // COFFの32ビット位置と再配置数を暗黙に切り捨てません。
-    if object.sections.iter().any(|s| s.len() > i32::MAX as usize)
-        || object.symbols.len() > 1_000_000
-    {
-        return Err("native object exceeds encoder size limit".into());
+fn check_limits(section_sizes: [usize; 3], symbols: usize) -> Result<(), String> {
+    const MAX_SYMBOLS: usize = 1_000_000;
+    for (index, size) in section_sizes.into_iter().enumerate() {
+        if size > i32::MAX as usize {
+            return Err(format!(
+                "object section {index} has {size} bytes (encoder limit {})",
+                i32::MAX
+            ));
+        }
     }
+    if symbols > MAX_SYMBOLS {
+        return Err(format!(
+            "native object has {symbols} symbols (encoder limit {MAX_SYMBOLS})"
+        ));
+    }
+    Ok(())
+}
+
+// Both input paths sort by (global, name). A relocation carries only a name,
+// so look in each sorted group without changing the order written to disk.
+fn symbol_index(object: &Object, name: &str) -> Result<usize, String> {
+    let find = |global| {
+        object
+            .symbols
+            .binary_search_by(|s| (s.global, s.name.as_str()).cmp(&(global, name)))
+    };
+    find(false)
+        .or_else(|_| find(true))
+        .map_err(|_| format!("unknown relocation symbol {name}"))
+}
+
+pub(super) fn write(object: &Object, target: Target) -> Result<Vec<u8>, String> {
+    check_limits(
+        object.sections.each_ref().map(Vec::len),
+        object.symbols.len(),
+    )?;
     match target {
-        Target::X86_64UnknownLinuxGnu => Ok(elf(object)),
+        Target::X86_64UnknownLinuxGnu => elf(object),
         Target::X86_64PcWindowsMsvc => coff(object),
     }
 }
 
-fn elf(object: &Object) -> Vec<u8> {
+fn elf(object: &Object) -> Result<Vec<u8>, String> {
     let mut names = vec![0];
     let mut symbols = vec![0; 24];
     for symbol in &object.symbols {
@@ -43,12 +72,8 @@ fn elf(object: &Object) -> Vec<u8> {
     }
     let mut relocations = Vec::new();
     for relocation in &object.relocations {
-        let index = object
-            .symbols
-            .iter()
-            .position(|s| s.name == relocation.symbol)
-            .unwrap()
-            + 1;
+        // ELF reserves symbol zero for the null entry.
+        let index = symbol_index(object, &relocation.symbol)? + 1;
         append(&mut relocations, relocation.offset as u64, 8);
         // 外部呼び出しはPLT32、データへのRIP相対参照はPC32です。
         append(
@@ -109,12 +134,7 @@ fn elf(object: &Object) -> Vec<u8> {
     put(&mut bytes, 58, 64, 2);
     put(&mut bytes, 60, section_count as u64, 2);
     put(&mut bytes, 62, 6, 2);
-    let first_global = object
-        .symbols
-        .iter()
-        .position(|s| s.global)
-        .unwrap_or(object.symbols.len())
-        + 1;
+    let first_global = object.symbols.partition_point(|s| !s.global) + 1;
     for index in 0..data.len() {
         let header = shoff + (index + 1) * 64;
         put(&mut bytes, header, section_offsets[index], 4);
@@ -170,7 +190,7 @@ fn elf(object: &Object) -> Vec<u8> {
             8,
         );
     }
-    bytes
+    Ok(bytes)
 }
 
 fn coff(object: &Object) -> Result<Vec<u8>, String> {
@@ -208,11 +228,7 @@ fn coff(object: &Object) -> Result<Vec<u8>, String> {
     }
     let relocations_offset = bytes.len();
     for relocation in &object.relocations {
-        let index = object
-            .symbols
-            .iter()
-            .position(|s| s.name == relocation.symbol)
-            .unwrap();
+        let index = symbol_index(object, &relocation.symbol)?;
         // COFF REL32の暗黙addendは変位フィールド末尾から数えます。
         let addend =
             i32::try_from(relocation.addend + 4).map_err(|_| "COFF addend exceeds 32 bits")?;
@@ -282,4 +298,27 @@ fn coff(object: &Object) -> Result<Vec<u8>, String> {
         );
     }
     Ok(bytes)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::check_limits;
+
+    #[test]
+    fn symbol_limit_includes_the_last_slot_and_reports_the_count() {
+        let max_size = i32::MAX as usize;
+        assert_eq!(check_limits([max_size; 3], 1_000_000), Ok(()));
+        assert_eq!(
+            check_limits([0; 3], 1_000_001).unwrap_err(),
+            "native object has 1000001 symbols (encoder limit 1000000)"
+        );
+        for slot in 0..3 {
+            let mut sections = [0; 3];
+            sections[slot] = max_size + 1;
+            assert_eq!(
+                check_limits(sections, 0).unwrap_err(),
+                format!("object section {slot} has 2147483648 bytes (encoder limit 2147483647)")
+            );
+        }
+    }
 }
