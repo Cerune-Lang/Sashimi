@@ -94,4 +94,4 @@ jobs:
       - name: Compare Rust and Cerune objects and execute the host pair
         env:
           SASHIMI_CERUNE_OBJECTS: target/pair-hir
-        run: cargo test --locked --test cerune_objects -- --ignored
+        run: cargo test --offline --test cerune_objects -- --ignored
