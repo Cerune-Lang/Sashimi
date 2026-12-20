@@ -53,7 +53,12 @@ The [relocation test](../../src/object/tests.rs) reads data addresses and calls 
 
 ELF reserves index 0 for a null entry. Both calls to `api` therefore use index 3 in ELF and index 2 in COFF.
 
-The current encoder accepts up to 1,000,000 symbols. If the count exceeds this limit, the diagnostic includes both numbers. If a section is too large, the diagnostic identifies the section by index and gives its size in bytes.
+Before reserving the output buffer, the writer checks the indices and offsets it will encode.
+
+- For [ELF64 relocations](https://gabi.xinuos.com/elf/06-reloc.html), the last symbol index must fit in 32 bits. The writer also checks that the number of local names plus one fits in the symbol table's 32-bit [`sh_info` field](https://gabi.xinuos.com/elf/03-sheader.html).
+- For [COFF](https://learn.microsoft.com/en-us/windows/win32/debug/pe-format), the writer limits the combined size of headers, sections, relocations, symbol rows and strings to 4,294,967,295 bytes. It accepts up to 65,535 relocations.
+
+Each section can occupy up to 2,147,483,647 bytes in either format. Available memory also limits the output size. A [regression test](../../src/object/tests.rs) puts an external function after one million local names and checks that a call targets row 1,000,001 in ELF64 and row 1,000,000 in COFF.
 
 ### Preserving names at the same position
 

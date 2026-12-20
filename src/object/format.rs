@@ -13,8 +13,7 @@ fn string(table: &mut Vec<u8>, name: &str) -> u64 {
     offset
 }
 
-fn check_limits(section_sizes: [usize; 3], symbols: usize) -> Result<(), String> {
-    const MAX_SYMBOLS: usize = 1_000_000;
+fn check_sections(section_sizes: [usize; 3]) -> Result<(), String> {
     for (index, size) in section_sizes.into_iter().enumerate() {
         if size > i32::MAX as usize {
             return Err(format!(
@@ -22,11 +21,6 @@ fn check_limits(section_sizes: [usize; 3], symbols: usize) -> Result<(), String>
                 i32::MAX
             ));
         }
-    }
-    if symbols > MAX_SYMBOLS {
-        return Err(format!(
-            "native object has {symbols} symbols (encoder limit {MAX_SYMBOLS})"
-        ));
     }
     Ok(())
 }
@@ -45,10 +39,7 @@ fn symbol_index(object: &Object, name: &str) -> Result<usize, String> {
 }
 
 pub(super) fn write(object: &Object, target: Target) -> Result<Vec<u8>, String> {
-    check_limits(
-        object.sections.each_ref().map(Vec::len),
-        object.symbols.len(),
-    )?;
+    check_sections(object.sections.each_ref().map(Vec::len))?;
     match target {
         Target::X86_64UnknownLinuxGnu => elf(object),
         Target::X86_64PcWindowsMsvc => coff(object),
@@ -77,7 +68,25 @@ fn elf_name_bytes(lengths: impl Iterator<Item = usize>) -> Result<u64, String> {
     Ok(next)
 }
 
+// ELF reserves row zero. The last real row has index "symbols" in
+// r_info. sh_info is one past the last local, even with no globals.
+fn elf_first_global(symbols: u64, locals: u64) -> Result<u32, String> {
+    if symbols > u32::MAX as u64 {
+        return Err(format!("ELF symbol index {symbols} exceeds 32 bits"));
+    }
+    if locals >= u32::MAX as u64 {
+        return Err(format!(
+            "ELF first global index after {locals} locals exceeds 32 bits"
+        ));
+    }
+    Ok(locals as u32 + 1)
+}
+
 fn elf(object: &Object) -> Result<Vec<u8>, String> {
+    let first_global = elf_first_global(
+        object.symbols.len() as u64,
+        object.symbols.partition_point(|s| !s.global) as u64,
+    )?;
     let name_bytes = elf_name_bytes(object.symbols.iter().map(|s| s.name.len()))?;
     let mut section_names = vec![0];
     let mut section_offsets: Vec<_> = [
@@ -166,7 +175,6 @@ fn elf(object: &Object) -> Result<Vec<u8>, String> {
     put(&mut bytes, 58, 64, 2);
     put(&mut bytes, 60, section_count as u64, 2);
     put(&mut bytes, 62, 6, 2);
-    let first_global = object.symbols.partition_point(|s| !s.global) + 1;
     for index in 0..sizes.len() {
         let header = shoff as usize + (index + 1) * 64;
         put(&mut bytes, header, section_offsets[index], 4);
@@ -225,6 +233,33 @@ fn elf(object: &Object) -> Result<Vec<u8>, String> {
     Ok(bytes)
 }
 
+// The file includes a four-byte string-table length. A name that
+// fits in the row contributes no extra bytes. A file fitting in u32
+// necessarily has fewer than 2^32 rows, each occupying 18 bytes.
+fn coff_size(
+    fixed: u64,
+    symbols: usize,
+    lengths: impl Iterator<Item = usize>,
+) -> Result<u64, String> {
+    let rows = (symbols as u64)
+        .checked_mul(18)
+        .and_then(|size| fixed.checked_add(size))
+        .ok_or("COFF symbol table size overflow")?;
+    let size = lengths
+        .filter(|&len| len > 8)
+        .try_fold(rows, |size, len| {
+            size.checked_add(len as u64)?.checked_add(1)
+        })
+        .ok_or("COFF string table size overflow")?;
+    if size > u32::MAX as u64 {
+        return Err(format!(
+            "COFF object needs {size} bytes (32-bit limit {})",
+            u32::MAX
+        ));
+    }
+    Ok(size)
+}
+
 fn coff(object: &Object) -> Result<Vec<u8>, String> {
     if object.relocations.len() > u16::MAX as usize {
         return Err("COFF relocation count exceeds 65535".into());
@@ -234,7 +269,7 @@ fn coff(object: &Object) -> Result<Vec<u8>, String> {
     } else {
         3
     };
-    let length = 24u64
+    let fixed = 20
         + section_count as u64 * 40
         + object
             .sections
@@ -242,16 +277,12 @@ fn coff(object: &Object) -> Result<Vec<u8>, String> {
             .map(|section| section.len() as u64)
             .sum::<u64>()
         + object.relocations.len() as u64 * 10
-        + object.symbols.len() as u64 * 18
-        + object
-            .symbols
-            .iter()
-            .filter(|symbol| symbol.name.len() > 8)
-            .map(|symbol| symbol.name.len() as u64 + 1)
-            .sum::<u64>();
-    if length > u32::MAX as u64 {
-        return Err("COFF object positions exceed 32 bits".into());
-    }
+        + 4;
+    let length = coff_size(
+        fixed,
+        object.symbols.len(),
+        object.symbols.iter().map(|s| s.name.len()),
+    )?;
     let mut bytes = output_buffer(length)?;
     bytes.resize(20 + section_count * 40, 0);
     let mut offsets = Vec::new();
@@ -334,7 +365,7 @@ fn coff(object: &Object) -> Result<Vec<u8>, String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{check_limits, elf_name_bytes};
+    use super::{check_sections, coff_size, elf_first_global, elf_name_bytes};
 
     #[test]
     fn elf_checks_each_start_including_the_initial_and_trailing_nuls() {
@@ -347,18 +378,42 @@ mod tests {
     }
 
     #[test]
-    fn symbol_limit_includes_the_last_slot_and_reports_the_count() {
-        let max_size = i32::MAX as usize;
-        assert_eq!(check_limits([max_size; 3], 1_000_000), Ok(()));
+    fn elf_checks_the_last_index_and_the_first_global_independently() {
+        let max = u32::MAX as u64;
+        assert_eq!(elf_first_global(0, 0), Ok(1));
+        assert_eq!(elf_first_global(max, max - 1), Ok(u32::MAX));
         assert_eq!(
-            check_limits([0; 3], 1_000_001).unwrap_err(),
-            "native object has 1000001 symbols (encoder limit 1000000)"
+            elf_first_global(max + 1, 0).unwrap_err(),
+            "ELF symbol index 4294967296 exceeds 32 bits"
         );
+        assert_eq!(
+            elf_first_global(max, max).unwrap_err(),
+            "ELF first global index after 4294967295 locals exceeds 32 bits"
+        );
+    }
+
+    #[test]
+    fn coff_checks_rows_and_long_names_before_allocating() {
+        let max = u32::MAX as u64;
+        // Two rows and a nine-byte name with its NUL. The eight-byte name is inline.
+        let fixed = max - 2 * 18 - 10;
+        assert_eq!(coff_size(fixed, 2, [8, 9].into_iter()), Ok(max));
+        assert_eq!(
+            coff_size(fixed, 2, [8, 10].into_iter()).unwrap_err(),
+            "COFF object needs 4294967296 bytes (32-bit limit 4294967295)"
+        );
+        assert!(coff_size(104, u32::MAX as usize, std::iter::empty()).is_err());
+    }
+
+    #[test]
+    fn section_limits_include_the_last_byte_and_report_the_section() {
+        let max_size = i32::MAX as usize;
+        assert_eq!(check_sections([max_size; 3]), Ok(()));
         for slot in 0..3 {
             let mut sections = [0; 3];
             sections[slot] = max_size + 1;
             assert_eq!(
-                check_limits(sections, 0).unwrap_err(),
+                check_sections(sections).unwrap_err(),
                 format!("object section {slot} has 2147483648 bytes (encoder limit 2147483647)")
             );
         }
