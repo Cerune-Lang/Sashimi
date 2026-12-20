@@ -1,3 +1,5 @@
 /tests/fixtures/extraction/** -text
 # The multiline stdout fixture checks each LF byte printed by Cerune.
 /Cerune.test.toml text eol=lf
+/Cerune.object.test.toml text eol=lf
+/Cerune.permissions.toml text eol=lf

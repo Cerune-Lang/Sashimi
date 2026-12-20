@@ -1,0 +1,4 @@
+schema = 1
+
+[run.object-pair]
+file-create = ["first.o", "second.o", "first.obj", "second.obj"]

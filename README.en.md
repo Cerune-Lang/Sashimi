@@ -155,7 +155,7 @@ The caller chooses a form and supplies `displacement`, measured in bytes from th
 | `Jump32`, `Call32` | `i32` | 5 |
 | `JumpIf32` | `i32` | 6 |
 
-Registers are numbered 0 through 15. `InvalidRegister` reports the first invalid number, checking the first operand before the second. The Rust library handles external symbol references and ELF64/COFF output.
+Registers are numbered 0 through 15. `InvalidRegister` reports the first invalid number, checking the first operand before the second. The [external reference example](cerune/object_pair.ceru) lets the linker resolve a target.
 
 `Load64` and `Store64` add a signed 32-bit displacement to a base register. For example, `32(%rsp)` addresses the byte 32 bytes above rsp. A displacement from −128 to 127 fits in one byte. Larger magnitudes outside that range take four bytes. Zero takes one byte for rbp and r13 and is omitted for all other bases.
 
@@ -166,7 +166,8 @@ Run these commands from the repository root with Cerune 0.11.0 or a development 
 Run `cerune run cerune/corpus.ceru` for the total of 28,051 bytes. `--dump` prints one row per instruction. To inspect a single range, add `0-3`, `4-7`, `8-11` or `12-15` before `--dump`.
 
 ```sh
-cerune project check --manifest Cerune.toml --allow-read .
+cerune check cerune/x64.ceru
+cerune check cerune/labels.ceru
 cerune project test --manifest Cerune.toml --tests Cerune.test.toml --allow-read .
 cerune run cerune/corpus.ceru -- --dump
 cerune run cerune/corpus.ceru -- 4-7 --dump
@@ -179,6 +180,27 @@ Pass a sequence of `Label` (mark a position), `Emit` (place an instruction) and 
 In the [example](cerune/label_tests.ceru), a jump at offset 0 targets offset 28. The next instruction starts at 2, so the displacement is 26 and the bytes are `eb 1a`. Item `i` occupies bytes from `offsets[i]` up to but excluding `offsets[i + 1]`. Both offsets are equal for a label.
 
 `Jump8` and `JumpIf8` reach displacements from −128 to 127 bytes. For a longer distance, `OutOfRange` reports the item index, label ID and required displacement. The caller can then select `Jump32` or `JumpIf32`.
+
+### Build and link two objects
+
+Use [a development build of Cerune](https://github.com/Cerune-Lang/Cerune/tree/8ce1e371e90700611e2915c3ab2ebfddaced8a0b) for the little-endian functions in `std:bytes`. Check the four file creation grants and their SHA-256 in `project plan` and select an empty output directory.
+
+```sh
+cerune project check --manifest Cerune.toml --allow-read .
+cerune project test --manifest Cerune.toml --tests Cerune.object.test.toml --allow-read .
+cerune project plan object-pair --manifest Cerune.toml
+mkdir -p target/pair
+cerune project run object-pair --manifest Cerune.toml --allow-read . --permissions-sha256 af652a9fff2b49e8906ed4ea397be4a02f7f5867c2ebd47d4bf836ecbf8dc8b9 --file-root target/pair
+```
+
+In the [example](cerune/object_pair.ceru), `main` in the first object jumps to the external function `ribune_answer`. The second object defines the function. Running the linked program returns exit code 37.
+
+| Target | Link command | Reference at offset 1 |
+| --- | --- | --- |
+| Linux x86-64 | `clang target/pair/first.o target/pair/second.o -o target/pair/app` | ELF64 PLT32 with addend −4 |
+| Windows x86-64 | `clang target/pair/first.obj target/pair/second.obj -o target/pair/app.exe` | COFF REL32 with four zero bytes in the instruction |
+
+In [object.ceru](cerune/object.ceru), `emit` writes `.text`, symbols and external references in the requested format. Supply references in field order, each covering four non-overlapping zero bytes. Returned offsets count bytes from the start of the file. The example prints the file name, `[text start, relocation table start, file length]` and the symbol row offsets in input order. In `first.o`, the symbol row for `main` starts at 176 and the jump instruction starts at 64.
 
 ## Scope and limitations
 

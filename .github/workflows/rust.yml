@@ -33,7 +33,8 @@ jobs:
           version: '0.11.0'
       - name: Check the Cerune encoder and its register tests
         run: |
-          cerune project check --manifest Cerune.toml --allow-read .
+          cerune check cerune/x64.ceru
+          cerune check cerune/labels.ceru
           cerune project test --manifest Cerune.toml --tests Cerune.test.toml --allow-read .
       - name: Check formatting
         run: cargo fmt --check
@@ -51,3 +52,46 @@ jobs:
         run: |
           cargo run --example program -- x86_64-unknown-linux-gnu target/program-linux
           cargo run --example program -- x86_64-pc-windows-msvc target/program-windows
+
+  objects:
+    if: github.event_name != 'push' || github.ref == 'refs/heads/main'
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-2025]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          repository: Cerune-Lang/Cerune
+          ref: 8ce1e371e90700611e2915c3ab2ebfddaced8a0b # std:bytes little-endian fields
+          path: target/compiler
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Build the development compiler
+        run: cargo build --locked --manifest-path target/compiler/Cargo.toml --bin cerune
+      - name: Check object fields and compare four routes
+        shell: bash
+        run: |
+          set -euo pipefail
+          compiler=target/compiler/target/debug/cerune
+          "$compiler" project check --manifest Cerune.toml --allow-read .
+          "$compiler" project test --manifest Cerune.toml --tests Cerune.object.test.toml --allow-read .
+          for route in hir mir ssa vm; do
+            out="target/pair-$route"
+            mkdir "$out"
+            "$compiler" project run object-pair --manifest Cerune.toml --allow-read . \
+              --permissions-sha256 af652a9fff2b49e8906ed4ea397be4a02f7f5867c2ebd47d4bf836ecbf8dc8b9 \
+              --route "$route" --file-root "$out" > "$out/positions.txt"
+            for file in first.o second.o first.obj second.obj positions.txt; do
+              cmp "target/pair-hir/$file" "$out/$file"
+            done
+          done
+      - name: Compare Rust and Cerune objects and execute the host pair
+        env:
+          SASHIMI_CERUNE_OBJECTS: target/pair-hir
+        run: cargo test --offline --test cerune_objects -- --ignored
