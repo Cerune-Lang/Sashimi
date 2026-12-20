@@ -35,6 +35,14 @@ fn matches(op: x::Instruction, borrow data: [u8]) -> bool {
         x::Instruction::Cmp64 { src: src, dst: dst } => {
             return registers(borrow data, 57u8, src, dst);
         },
+        x::Instruction::Test32 { src: src, dst: dst } => {
+            modrm: u8 = 192u8 + (src % 8) * 8 + dst % 8;
+            if src < 8 && dst < 8 {
+                return array_len(data) == 2 && data[0] == 133 && data[1] == modrm;
+            }
+            rex: u8 = 64u8 + (src / 8) * 4 + dst / 8;
+            return array_len(data) == 3 && data[0] == rex && data[1] == 133 && data[2] == modrm;
+        },
         x::Instruction::Test64 { src: src, dst: dst } => {
             return registers(borrow data, 133u8, src, dst);
         },
@@ -188,6 +196,7 @@ fn main() -> void {
             size = size + check(x::Instruction::Sub64 { src: src, dst: dst }, dump);
             size = size + check(x::Instruction::SignedMul64 { src: src, dst: dst }, dump);
             size = size + check(x::Instruction::Cmp64 { src: src, dst: dst }, dump);
+            size = size + check(x::Instruction::Test32 { src: src, dst: dst }, dump);
             size = size + check(x::Instruction::Test64 { src: src, dst: dst }, dump);
             size = size + check(x::Instruction::Movzx8To64 { src: src, dst: dst }, dump);
             for (d: i32 in offsets) {

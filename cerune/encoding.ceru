@@ -28,6 +28,11 @@ fn main() -> void {
     show(x::Instruction::Cmp64 { src: 10u8, dst: 0u8 });
     show(x::Instruction::Set8 { condition: x::Condition::Less {}, dst: 0u8 });
     show(x::Instruction::Movzx8To64 { src: 0u8, dst: 0u8 });
+    show(x::Instruction::Test32 { src: 0u8, dst: 0u8 });
+    show(x::Instruction::Test32 { src: 2u8, dst: 2u8 });
+    show(x::Instruction::Test32 { src: 9u8, dst: 10u8 });
+    show(x::Instruction::Test32 { src: 16u8, dst: 17u8 });
+    show(x::Instruction::Test32 { src: 0u8, dst: 17u8 });
     show(x::Instruction::Test64 { src: 0u8, dst: 0u8 });
     show(x::Instruction::Set8 { condition: x::Condition::Equal {}, dst: 4u8 });
     show(x::Instruction::Set8 { condition: x::Condition::NotEqual {}, dst: 15u8 });

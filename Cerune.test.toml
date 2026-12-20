@@ -25,6 +25,11 @@ stdout = """
 [76, 57, 208]
 [15, 156, 192]
 [72, 15, 182, 192]
+[133, 192]
+[133, 210]
+[69, 133, 202]
+16
+17
 [72, 133, 192]
 [64, 15, 148, 196]
 [65, 15, 149, 199]
@@ -59,7 +64,7 @@ routes = ["hir", "mir", "ssa", "vm"]
 args = ["0-3"]
 [tests.registers-0-3.expect]
 termination = "normal"
-stdout = "0\n3\n6640\n"
+stdout = "0\n3\n6800\n"
 
 [tests.registers-4-7]
 target = "corpus"
@@ -67,7 +72,7 @@ routes = ["hir", "mir", "ssa", "vm"]
 args = ["4-7"]
 [tests.registers-4-7.expect]
 termination = "normal"
-stdout = "4\n7\n6676\n"
+stdout = "4\n7\n6836\n"
 
 [tests.registers-8-11]
 target = "corpus"
@@ -75,7 +80,7 @@ routes = ["hir", "mir", "ssa", "vm"]
 args = ["8-11"]
 [tests.registers-8-11.expect]
 termination = "normal"
-stdout = "8\n11\n6676\n"
+stdout = "8\n11\n6868\n"
 
 [tests.registers-12-15]
 target = "corpus"
@@ -83,4 +88,4 @@ routes = ["hir", "mir", "ssa", "vm"]
 args = ["12-15"]
 [tests.registers-12-15.expect]
 termination = "normal"
-stdout = "12\n15\n7355\n"
+stdout = "12\n15\n7547\n"
