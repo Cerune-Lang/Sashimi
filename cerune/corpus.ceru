@@ -20,6 +20,18 @@ fn matches(op: x::Instruction, borrow data: [u8]) -> bool {
         x::Instruction::Sub64 { src: src, dst: dst } => {
             return registers(borrow data, 41u8, src, dst);
         },
+        x::Instruction::SignedMul64 { src: src, dst: dst } => {
+            if array_len(data) != 4 || data[1] != 15 { return false; }
+            fields: = [data[0], data[2], data[3]];
+            return registers(borrow fields, 175u8, dst, src);
+        },
+        x::Instruction::SignExtendRax {} => {
+            return array_len(data) == 2 && data[0] == 72 && data[1] == 153;
+        },
+        x::Instruction::SignedDiv64 { divisor: reg } => {
+            return array_len(data) == 3 && data[0] == 72u8 + reg / 8
+                && data[1] == 247 && data[2] == 248u8 + reg % 8;
+        },
         x::Instruction::Cmp64 { src: src, dst: dst } => {
             return registers(borrow data, 57u8, src, dst);
         },
@@ -135,6 +147,7 @@ fn main() -> void {
         size = size + check(x::Instruction::MovAbs64 { value: 0u64, dst: dst }, dump);
         size = size + check(x::Instruction::MovAbs64 { value: 81985529216486895u64, dst: dst }, dump);
         size = size + check(x::Instruction::MovAbs64 { value: 18446744073709551615u64, dst: dst }, dump);
+        size = size + check(x::Instruction::SignedDiv64 { divisor: dst }, dump);
         for (condition: x::Condition in [
             x::Condition::Equal {}, x::Condition::NotEqual {}, x::Condition::Less {},
             x::Condition::LessEqual {}, x::Condition::Greater {}, x::Condition::GreaterEqual {}
@@ -144,6 +157,7 @@ fn main() -> void {
         for (mut src: u8 = 0; src < 16; src = src + 1) {
             size = size + check(x::Instruction::Add64 { src: src, dst: dst }, dump);
             size = size + check(x::Instruction::Sub64 { src: src, dst: dst }, dump);
+            size = size + check(x::Instruction::SignedMul64 { src: src, dst: dst }, dump);
             size = size + check(x::Instruction::Cmp64 { src: src, dst: dst }, dump);
             size = size + check(x::Instruction::Test64 { src: src, dst: dst }, dump);
             size = size + check(x::Instruction::Movzx8To64 { src: src, dst: dst }, dump);
@@ -153,8 +167,11 @@ fn main() -> void {
             }
         }
     }
-    // The final ret follows destination 15, including in the full dump.
-    if limit == 16 { size = size + check(x::Instruction::Ret {}, dump); }
+    // Include the two instructions without register operands exactly once.
+    if limit == 16 {
+        size = size + check(x::Instruction::SignExtendRax {}, dump);
+        size = size + check(x::Instruction::Ret {}, dump);
+    }
     if !dump {
         if limit - first == 4 { print(first); print(limit - 1); }
         print(size);

@@ -130,6 +130,9 @@ The first step in [porting Sashimi to Cerune](https://github.com/Cerune-Lang/Sas
 | `movabsq $5, %r10` | `49 ba 05 00 00 00 00 00 00 00` | Load 5 into r10 using an eight-byte little-endian immediate |
 | `addq %r10, %rax` | `4c 01 d0` | Add r10 to rax |
 | `subq %rax, %r10` | `49 29 c2` | Subtract rax from r10 |
+| `imulq %r10, %rax` | `49 0f af c2` | Put the low 64 bits of the signed product in rax |
+| `cqto` | `48 99` | Fill rdx with the sign bit of rax to form a 128-bit dividend |
+| `idivq %r10` | `49 f7 fa` | Divide the signed dividend in rdx and rax by r10, leaving the quotient in rax and remainder in rdx |
 | `movq %rax, 32(%rsp)` | `48 89 44 24 20` | Store rax in a stack slot |
 | `movq 128(%rsp), %r10` | `4c 8b 94 24 80 00 00 00` | Load a stack slot into r10 |
 | `cmpq %r10, %rax` | `4c 39 d0` | Compare rax with r10 and set the flags |
@@ -137,6 +140,8 @@ The first step in [porting Sashimi to Cerune](https://github.com/Cerune-Lang/Sas
 | `movzbq %al, %rax` | `48 0f b6 c0` | Zero-extend al into rax |
 | `testq %rax, %rax` | `48 85 c0` | Test whether rax is zero |
 | `retq` | `c3` | Return to the caller |
+
+Use `SignedMul64` for the two-register form of multiplication. `SignExtendRax` and `SignedDiv64` each encode one instruction. [Ribuné](https://github.com/Cerune-Lang/Ribune/blob/ae38da60006c3e05b18f8e0aa4412a9f87c8a31e/src/x64.ceru) checks for a zero divisor and for the minimum `i64` divided by −1 before running those two instructions in order.
 
 `Set8` supports equality, inequality and four signed ordering conditions. Byte registers 4 through 7 select spl, bpl, sil and dil. For example, `sete %spl` needs a leading `40`. Omitting it changes the destination to ah.
 
@@ -146,9 +151,9 @@ Registers are numbered 0 through 15. `InvalidRegister` reports the first invalid
 
 Run these commands from the repository root with Cerune 0.11.0 or a development build. [Example tests](cerune/encoding.ceru) check exact bytes and invalid operands.
 
-[The register test](cerune/corpus.ceru) decodes 5,009 instructions using all 16 registers, six conditions and seven displacements. `project test` runs four destination ranges on HIR, MIR, SSA and VM. Each range has its own 10-second deadline, which also applies to debug builds. The ranges produce 6,336, 6,360, 6,360 and 6,361 bytes in order. The final range includes `ret`.
+[The register test](cerune/corpus.ceru) decodes 5,282 instructions using all 16 registers, six conditions and seven displacements. `project test` runs four destination ranges on HIR, MIR, SSA and VM. Each range has its own 10-second deadline, which also applies to debug builds. The ranges produce 6,604, 6,628, 6,628 and 6,631 bytes in order. The final range includes `cqto` and `ret`.
 
-Run `cerune run cerune/corpus.ceru` for the total of 25,417 bytes. `--dump` prints one row per instruction. To inspect a single range, add `0-3`, `4-7`, `8-11` or `12-15` before `--dump`.
+Run `cerune run cerune/corpus.ceru` for the total of 26,491 bytes. `--dump` prints one row per instruction. To inspect a single range, add `0-3`, `4-7`, `8-11` or `12-15` before `--dump`.
 
 ```sh
 cerune project check --manifest Cerune.toml --allow-read .
