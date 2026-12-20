@@ -17,3 +17,11 @@ entry = "cerune/encoding.ceru"
 [targets.corpus]
 kind = "test"
 entry = "cerune/corpus.ceru"
+
+[targets.labels]
+kind = "library"
+entry = "cerune/labels.ceru"
+
+[targets.label-tests]
+kind = "test"
+entry = "cerune/label_tests.ceru"

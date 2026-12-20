@@ -1,0 +1,95 @@
+import "labels.ceru" as l;
+import "x64.ceru" as x;
+
+fn show(borrow items: [l::Item]) -> void {
+    match l::assemble(borrow items) {
+        l::Assembly::Text { data: bytes, offsets: offsets } => {
+            print(bytes);
+            print(offsets);
+        },
+        l::Assembly::InvalidRegister { item: i, number: r } => {
+            print("register");
+            print([i, i64(r)]);
+        },
+        l::Assembly::InvalidLabel { item: i, label: id } => {
+            print("label");
+            print([i, id]);
+        },
+        l::Assembly::DuplicateLabel { item: i, label: id, first: first } => {
+            print("duplicate");
+            print([i, id, first]);
+        },
+        l::Assembly::MissingLabel { item: i, label: id } => {
+            print("missing");
+            print([i, id]);
+        },
+        l::Assembly::OutOfRange { item: i, label: id, displacement: d } => {
+            print("range");
+            print([i, id, d]);
+        },
+    }
+}
+
+// Each ret takes one byte. A backward displacement also covers the jump.
+fn reach(padding: i64, backward: bool) -> void {
+    ret: = l::Item::Emit { op: x::Instruction::Ret {} };
+    mut items: = array_repeat::<l::Item>(ret, padding + 2);
+    mut jump: = 0;
+    if backward { jump = padding + 1; }
+    items[jump] = l::Item::To { form: l::Branch::Jump8 {}, label: 0 };
+    items[padding + 1 - jump] = l::Item::Label { id: 0 };
+    match l::assemble(borrow items) {
+        l::Assembly::Text { data: bytes, offsets: offsets } => {
+            at: = offsets[jump];
+            print([i64(bytes[at]), i64(bytes[at + 1]), array_len(bytes)]);
+        },
+        l::Assembly::OutOfRange { item: i, label: id, displacement: d } => {
+            print([i, id, d]);
+        },
+        l::Assembly::InvalidRegister { item: _, number: _ } => { print("unexpected register"); },
+        l::Assembly::InvalidLabel { item: _, label: _ } => { print("unexpected label"); },
+        l::Assembly::DuplicateLabel { item: _, label: _, first: _ } => { print("unexpected duplicate"); },
+        l::Assembly::MissingLabel { item: _, label: _ } => { print("unexpected missing"); },
+    }
+}
+
+fn main() -> void {
+    first: = l::Item::Label { id: 0 };
+    last: = l::Item::Label { id: 1 };
+    ret: = l::Item::Emit { op: x::Instruction::Ret {} };
+    jump: = l::Item::To { form: l::Branch::Jump8 {}, label: 1 };
+    check: = l::Branch::JumpIf8 { condition: x::Condition::NotEqual {} };
+    wide: = l::Branch::JumpIf32 { condition: x::Condition::Overflow {} };
+    program: = [
+        first,
+        jump,
+        l::Item::Emit { op: x::Instruction::Load64 { base: 4u8, displacement: 128, dst: 10u8 } },
+        l::Item::To { form: check, label: 0 },
+        l::Item::To { form: l::Branch::Call32 {}, label: 1 },
+        l::Item::To { form: wide, label: 0 },
+        l::Item::To { form: l::Branch::Jump32 {}, label: 1 },
+        last,
+        ret
+    ];
+    show(borrow program);
+    empty: = array_repeat::<l::Item>(ret, 0);
+    show(borrow empty);
+    aliases: = [first, last, jump];
+    show(borrow aliases);
+    duplicate: = [first, ret, first];
+    show(borrow duplicate);
+    missing: = [first, jump];
+    show(borrow missing);
+    outside: = [jump];
+    show(borrow outside);
+    negative: = [l::Item::Label { id: -1 }];
+    show(borrow negative);
+    invalid_register: = [first, l::Item::Emit { op: x::Instruction::Test32 { src: 20u8, dst: 0u8 } }];
+    show(borrow invalid_register);
+    end: = [jump, last];
+    show(borrow end);
+    reach(127, false);
+    reach(128, false);
+    reach(126, true);
+    reach(127, true);
+}

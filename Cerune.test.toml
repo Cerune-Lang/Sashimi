@@ -89,3 +89,33 @@ args = ["12-15"]
 [tests.registers-12-15.expect]
 termination = "normal"
 stdout = "12\n15\n7547\n"
+
+[tests.local-labels]
+target = "label-tests"
+routes = ["hir", "mir", "ssa", "vm"]
+[tests.local-labels.expect]
+termination = "normal"
+stdout = """
+[235, 26, 76, 139, 148, 36, 128, 0, 0, 0, 117, 244, 232, 11, 0, 0, 0, 15, 128, 233, 255, 255, 255, 233, 0, 0, 0, 0, 195]
+[0, 0, 2, 10, 12, 17, 23, 28, 28, 29]
+[]
+[0]
+[235, 254]
+[0, 0, 0, 2]
+duplicate
+[2, 0, 0]
+missing
+[1, 1]
+label
+[0, 1]
+label
+[0, -1]
+register
+[1, 20]
+[235, 0]
+[0, 2, 2]
+[235, 127, 129]
+[0, 0, 128]
+[235, 128, 128]
+[128, 0, -129]
+"""

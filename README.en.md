@@ -155,7 +155,7 @@ The caller chooses a form and supplies `displacement`, measured in bytes from th
 | `Jump32`, `Call32` | `i32` | 5 |
 | `JumpIf32` | `i32` | 6 |
 
-Registers are numbered 0 through 15. `InvalidRegister` reports the first invalid number, checking the first operand before the second. The Rust library still handles label references and ELF64/COFF output.
+Registers are numbered 0 through 15. `InvalidRegister` reports the first invalid number, checking the first operand before the second. The Rust library handles external symbol references and ELF64/COFF output.
 
 `Load64` and `Store64` add a signed 32-bit displacement to a base register. For example, `32(%rsp)` addresses the byte 32 bytes above rsp. A displacement from −128 to 127 fits in one byte. Larger magnitudes outside that range take four bytes. Zero takes one byte for rbp and r13 and is omitted for all other bases.
 
@@ -171,6 +171,14 @@ cerune project test --manifest Cerune.toml --tests Cerune.test.toml --allow-read
 cerune run cerune/corpus.ceru -- --dump
 cerune run cerune/corpus.ceru -- 4-7 --dump
 ```
+
+### Branch to a local label
+
+Pass a sequence of `Label` (mark a position), `Emit` (place an instruction) and `To` (branch or call a label) to `assemble(borrow items)` in [labels.ceru](cerune/labels.ceru). Label IDs range from zero to the number of input items minus one.
+
+In the [example](cerune/label_tests.ceru), a jump at offset 0 targets offset 28. The next instruction starts at 2, so the displacement is 26 and the bytes are `eb 1a`. Item `i` occupies bytes from `offsets[i]` up to but excluding `offsets[i + 1]`. Both offsets are equal for a label.
+
+`Jump8` and `JumpIf8` reach displacements from −128 to 127 bytes. For a longer distance, `OutOfRange` reports the item index, label ID and required displacement. The caller can then select `Jump32` or `JumpIf32`.
 
 ## Scope and limitations
 

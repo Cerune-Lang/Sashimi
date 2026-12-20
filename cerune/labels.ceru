@@ -1,0 +1,110 @@
+import "x64.ceru" as x;
+
+// The caller chooses the width. A reference to a later label never changes
+// the size of instructions that have already been placed.
+pub enum Branch {
+    Jump8,
+    Jump32,
+    JumpIf8 { condition: x::Condition },
+    JumpIf32 { condition: x::Condition },
+    Call32
+}
+
+pub enum Item {
+    Label { id: i64 },
+    Emit { op: x::Instruction },
+    To { form: Branch, label: i64 }
+}
+
+pub enum Assembly {
+    Text { data: [u8], offsets: [i64] },
+    InvalidRegister { item: i64, number: u8 },
+    InvalidLabel { item: i64, label: i64 },
+    DuplicateLabel { item: i64, label: i64, first: i64 },
+    MissingLabel { item: i64, label: i64 },
+    OutOfRange { item: i64, label: i64, displacement: i64 }
+}
+
+fn branch(form: Branch, d: i64) -> x::Instruction {
+    match form {
+        Branch::Jump8 {} => { return x::Instruction::Jump8 { displacement: i8(d) }; },
+        Branch::Jump32 {} => { return x::Instruction::Jump32 { displacement: i32(d) }; },
+        Branch::JumpIf8 { condition: cc } => {
+            return x::Instruction::JumpIf8 { condition: cc, displacement: i8(d) };
+        },
+        Branch::JumpIf32 { condition: cc } => {
+            return x::Instruction::JumpIf32 { condition: cc, displacement: i32(d) };
+        },
+        Branch::Call32 {} => { return x::Instruction::Call32 { displacement: i32(d) }; },
+    }
+}
+
+// Let the same encoder choose the length before and after label resolution.
+fn provisional(item: Item) -> x::Encoding {
+    match item {
+        Item::Label { id: _ } => { return x::Encoding::Bytes { data: array_repeat::<u8>(0u8, 0) }; },
+        Item::Emit { op: op } => { return x::encode(op); },
+        Item::To { form: form, label: _ } => { return x::encode(branch(form, 0)); },
+    }
+}
+
+// Label numbers are local to this input. Each indexes a slot in definitions,
+// so the table stays bounded by the number of items, even for invalid IDs.
+pub fn assemble(borrow items: [Item]) -> Assembly {
+    count: = array_len(items);
+    mut definitions: = array_repeat::<i64>(-1, count);
+    mut offsets: = array_repeat::<i64>(0, count + 1);
+    empty: = array_repeat::<u8>(0u8, 0);
+    mut chunks: = array_repeat::<[u8]>(empty, count);
+
+    for (i: i64, item: Item in borrow items) {
+        match item {
+            Item::Label { id: id } => {
+                if id < 0 || id >= count { return Assembly::InvalidLabel { item: i, label: id }; }
+                if definitions[id] >= 0 {
+                    return Assembly::DuplicateLabel { item: i, label: id, first: definitions[id] };
+                }
+                definitions[id] = i;
+            },
+            Item::Emit { op: _ } => {},
+            Item::To { form: _, label: id } => {
+                if id < 0 || id >= count { return Assembly::InvalidLabel { item: i, label: id }; }
+            },
+        }
+        match provisional(item) {
+            x::Encoding::InvalidRegister { number: r } => {
+                return Assembly::InvalidRegister { item: i, number: r };
+            },
+            x::Encoding::Bytes { data: bytes } => {
+                offsets[i + 1] = offsets[i] + array_len(bytes);
+                chunks[i] = bytes;
+            },
+        }
+    }
+
+    mut data: = array_repeat::<u8>(0u8, offsets[count]);
+    for (i: i64, item: Item in borrow items) {
+        mut bytes: = chunks[i];
+        match item {
+            Item::Label { id: _ } => { continue; },
+            Item::Emit { op: _ } => {},
+            Item::To { form: form, label: id } => {
+                at: = definitions[id];
+                if at < 0 { return Assembly::MissingLabel { item: i, label: id }; }
+                d: = offsets[at] - offsets[i + 1];
+                short: = offsets[i + 1] - offsets[i] == 2;
+                if (short && (d < -128 || d > 127)) || d < -2147483648 || d > 2147483647 {
+                    return Assembly::OutOfRange { item: i, label: id, displacement: d };
+                }
+                match x::encode(branch(form, d)) {
+                    x::Encoding::InvalidRegister { number: r } => {
+                        return Assembly::InvalidRegister { item: i, number: r };
+                    },
+                    x::Encoding::Bytes { data: resolved } => { bytes = resolved; },
+                }
+            },
+        }
+        for (j: i64, value: u8 in borrow bytes) { data[offsets[i] + j] = value; }
+    }
+    return Assembly::Text { data: data, offsets: offsets };
+}
