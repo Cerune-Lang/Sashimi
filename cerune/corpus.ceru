@@ -52,15 +52,24 @@ fn matches(op: x::Instruction, borrow data: [u8]) -> bool {
             if array_len(data) != start + 3 || data[start] != 15 || data[start + 2] != 192u8 + dst % 8 {
                 return false;
             }
-            opcode: = data[start + 1];
-            match condition {
-                x::Condition::Equal {} => { return opcode == 148; },
-                x::Condition::NotEqual {} => { return opcode == 149; },
-                x::Condition::Less {} => { return opcode == 156; },
-                x::Condition::LessEqual {} => { return opcode == 158; },
-                x::Condition::Greater {} => { return opcode == 159; },
-                x::Condition::GreaterEqual {} => { return opcode == 157; },
-            }
+            return condition_matches(condition, data[start + 1], 144u8);
+        },
+        x::Instruction::Jump8 { displacement: d } => {
+            return array_len(data) == 2 && data[0] == 235 && signed(borrow data[1..2]) == i64(d);
+        },
+        x::Instruction::Jump32 { displacement: d } => {
+            return array_len(data) == 5 && data[0] == 233 && signed(borrow data[1..5]) == i64(d);
+        },
+        x::Instruction::JumpIf8 { condition: cc, displacement: d } => {
+            return array_len(data) == 2 && condition_matches(cc, data[0], 112u8)
+                && signed(borrow data[1..2]) == i64(d);
+        },
+        x::Instruction::JumpIf32 { condition: cc, displacement: d } => {
+            return array_len(data) == 6 && data[0] == 15 && condition_matches(cc, data[1], 128u8)
+                && signed(borrow data[2..6]) == i64(d);
+        },
+        x::Instruction::Call32 { displacement: d } => {
+            return array_len(data) == 5 && data[0] == 232 && signed(borrow data[1..5]) == i64(d);
         },
         x::Instruction::Load64 { base: base, displacement: d, dst: dst } => {
             return address(borrow data, 139u8, dst, base, d);
@@ -86,12 +95,30 @@ fn address(borrow data: [u8], opcode: u8, reg: u8, base: u8, d: i32) -> bool {
     if mode == 0 { return array_len(data) == start && base % 8 != 5 && d == 0; }
     width: = array_len(data) - start;
     if (mode == 1 && width != 1) || (mode == 2 && width != 4) { return false; }
+    return signed(borrow data[start..array_len(data)]) == i64(d);
+}
+
+fn signed(borrow data: [u8]) -> i64 {
     mut value: i64 = 0;
-    if data[start + width - 1] >= 128 { value = -1; }
-    for (mut i: = width; i > 0; i = i - 1) {
-        value = value * 256 + i64(data[start + i - 1]);
+    if data[array_len(data) - 1] >= 128 { value = -1; }
+    for (mut i: = array_len(data); i > 0; i = i - 1) {
+        value = value * 256 + i64(data[i - 1]);
     }
-    return value == i64(d);
+    return value;
+}
+
+fn condition_matches(condition: x::Condition, opcode: u8, base: u8) -> bool {
+    match condition {
+        x::Condition::Equal {} => { return opcode == base + 4; },
+        x::Condition::NotEqual {} => { return opcode == base + 5; },
+        x::Condition::Less {} => { return opcode == base + 12; },
+        x::Condition::LessEqual {} => { return opcode == base + 14; },
+        x::Condition::Greater {} => { return opcode == base + 15; },
+        x::Condition::GreaterEqual {} => { return opcode == base + 13; },
+        x::Condition::Overflow {} => { return opcode == base; },
+        x::Condition::Above {} => { return opcode == base + 7; },
+        x::Condition::AboveEqual {} => { return opcode == base + 3; },
+    }
 }
 
 fn registers(borrow data: [u8], opcode: u8, src: u8, dst: u8) -> bool {
@@ -142,16 +169,18 @@ fn main() -> void {
         env::Argument::Missing {} => {},
     }
     offsets: [i32; 7] = [-2147483648, -129, -128, 0, 127, 128, 2147483647];
+    conditions: = [
+        x::Condition::Equal {}, x::Condition::NotEqual {}, x::Condition::Less {},
+        x::Condition::LessEqual {}, x::Condition::Greater {}, x::Condition::GreaterEqual {},
+        x::Condition::Overflow {}, x::Condition::Above {}, x::Condition::AboveEqual {}
+    ];
     mut size: = 0;
     for (mut dst: u8 = first; dst < limit; dst = dst + 1) {
         size = size + check(x::Instruction::MovAbs64 { value: 0u64, dst: dst }, dump);
         size = size + check(x::Instruction::MovAbs64 { value: 81985529216486895u64, dst: dst }, dump);
         size = size + check(x::Instruction::MovAbs64 { value: 18446744073709551615u64, dst: dst }, dump);
         size = size + check(x::Instruction::SignedDiv64 { divisor: dst }, dump);
-        for (condition: x::Condition in [
-            x::Condition::Equal {}, x::Condition::NotEqual {}, x::Condition::Less {},
-            x::Condition::LessEqual {}, x::Condition::Greater {}, x::Condition::GreaterEqual {}
-        ]) {
+        for (condition: x::Condition in conditions) {
             size = size + check(x::Instruction::Set8 { condition: condition, dst: dst }, dump);
         }
         for (mut src: u8 = 0; src < 16; src = src + 1) {
@@ -167,8 +196,23 @@ fn main() -> void {
             }
         }
     }
-    // Include the two instructions without register operands exactly once.
+    // Include the instructions without register operands exactly once.
     if limit == 16 {
+        short: [i8; 5] = [-128, -1, 0, 1, 127];
+        for (d: i8 in short) {
+            size = size + check(x::Instruction::Jump8 { displacement: d }, dump);
+            for (cc: x::Condition in conditions) {
+                size = size + check(x::Instruction::JumpIf8 { condition: cc, displacement: d }, dump);
+            }
+        }
+        near: [i32; 9] = [-2147483648, -129, -128, -1, 0, 1, 127, 128, 2147483647];
+        for (d: i32 in near) {
+            size = size + check(x::Instruction::Jump32 { displacement: d }, dump);
+            size = size + check(x::Instruction::Call32 { displacement: d }, dump);
+            for (cc: x::Condition in conditions) {
+                size = size + check(x::Instruction::JumpIf32 { condition: cc, displacement: d }, dump);
+            }
+        }
         size = size + check(x::Instruction::SignExtendRax {}, dump);
         size = size + check(x::Instruction::Ret {}, dump);
     }

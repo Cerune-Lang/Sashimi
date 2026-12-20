@@ -1,4 +1,4 @@
-pub enum Condition { Equal, NotEqual, Less, LessEqual, Greater, GreaterEqual }
+pub enum Condition { Equal, NotEqual, Less, LessEqual, Greater, GreaterEqual, Overflow, Above, AboveEqual }
 
 // Register numbers follow x86 encoding order (0 = rax, 8 = r8, 15 = r15).
 pub enum Instruction {
@@ -14,7 +14,12 @@ pub enum Instruction {
     Test64 { src: u8, dst: u8 },
     Set8 { condition: Condition, dst: u8 },
     Movzx8To64 { src: u8, dst: u8 },
-    Ret
+    Ret,
+    Jump8 { displacement: i8 },
+    Jump32 { displacement: i32 },
+    JumpIf8 { condition: Condition, displacement: i8 },
+    JumpIf32 { condition: Condition, displacement: i32 },
+    Call32 { displacement: i32 }
 }
 
 pub enum Encoding {
@@ -57,8 +62,7 @@ fn memory(opcode: u8, reg: u8, base: u8, displacement: i32) -> Encoding {
     data[1] = opcode;
     data[2] = mode | ((reg & 7) << 3) | low;
     if low == 4 { data[3] = 36; } // SIB, no index, base rsp or r12
-    mut bits: i64 = i64(displacement);
-    if bits < 0 { bits = bits + 4294967296; }
+    mut bits: = bits32(displacement);
     for (mut i: = 0; i < width; i = i + 1) {
         data[start + i] = u8(bits & 255);
         bits = bits >> 8;
@@ -75,22 +79,51 @@ fn binary(opcode: u8, src: u8, dst: u8) -> Encoding {
     return Encoding::Bytes { data: array_copy([rex, opcode, modrm]) };
 }
 
-fn set_opcode(condition: Condition) -> u8 {
+// The low nibble is shared by SETcc, short Jcc and near Jcc.
+fn condition_code(condition: Condition) -> u8 {
     match condition {
-        Condition::Equal {} => { return 148u8; },
-        Condition::NotEqual {} => { return 149u8; },
-        Condition::Less {} => { return 156u8; },
-        Condition::LessEqual {} => { return 158u8; },
-        Condition::Greater {} => { return 159u8; },
-        Condition::GreaterEqual {} => { return 157u8; },
+        Condition::Overflow {} => { return 0u8; },
+        Condition::AboveEqual {} => { return 3u8; },
+        Condition::Equal {} => { return 4u8; },
+        Condition::NotEqual {} => { return 5u8; },
+        Condition::Above {} => { return 7u8; },
+        Condition::Less {} => { return 12u8; },
+        Condition::GreaterEqual {} => { return 13u8; },
+        Condition::LessEqual {} => { return 14u8; },
+        Condition::Greater {} => { return 15u8; },
     }
+}
+
+fn bits32(displacement: i32) -> i64 {
+    if displacement < 0 { return i64(displacement) + 4294967296; }
+    return i64(displacement);
+}
+
+// The caller supplies target minus the address following the entire instruction.
+fn short_branch(opcode: u8, displacement: i8) -> Encoding {
+    byte: = u8(bits32(i32(displacement)) & 255);
+    return Encoding::Bytes { data: array_copy([opcode, byte]) };
+}
+
+fn near_branch(opcode: u8, displacement: i32, conditional: bool) -> Encoding {
+    mut first: = 0;
+    if conditional { first = 1; }
+    mut data: = array_repeat::<u8>(0u8, first + 5);
+    if conditional { data[0] = 15; }
+    data[first] = opcode;
+    mut bits: = bits32(displacement);
+    for (mut i: = 0; i < 4; i = i + 1) {
+        data[first + 1 + i] = u8(bits & 255);
+        bits = bits >> 8;
+    }
+    return Encoding::Bytes { data: data };
 }
 
 // Byte registers 4..7 mean spl, bpl, sil and dil. Without a REX prefix,
 // the same three bits would select ah, ch, dh and bh.
 fn set_low(condition: Condition, dst: u8) -> Encoding {
     if dst > 15 { return Encoding::InvalidRegister { number: dst }; }
-    op: = set_opcode(condition);
+    op: u8 = 144u8 | condition_code(condition);
     rm: u8 = 192u8 | (dst & 7);
     if dst < 4 { return Encoding::Bytes { data: array_copy([15u8, op, rm]) }; }
     rex: u8 = 64u8 | (dst >> 3);
@@ -131,6 +164,15 @@ pub fn encode(op: Instruction) -> Encoding {
         Instruction::Test64 { src: src, dst: dst } => { return binary(133u8, src, dst); },
         Instruction::Set8 { condition: condition, dst: dst } => { return set_low(condition, dst); },
         Instruction::Movzx8To64 { src: src, dst: dst } => { return extended_binary(182u8, src, dst); },
+        Instruction::Jump8 { displacement: d } => { return short_branch(235u8, d); },
+        Instruction::Jump32 { displacement: d } => { return near_branch(233u8, d, false); },
+        Instruction::JumpIf8 { condition: cc, displacement: d } => {
+            return short_branch(112u8 | condition_code(cc), d);
+        },
+        Instruction::JumpIf32 { condition: cc, displacement: d } => {
+            return near_branch(128u8 | condition_code(cc), d, true);
+        },
+        Instruction::Call32 { displacement: d } => { return near_branch(232u8, d, false); },
         Instruction::Ret {} => { return Encoding::Bytes { data: array_copy([195u8]) }; },
     }
 }
