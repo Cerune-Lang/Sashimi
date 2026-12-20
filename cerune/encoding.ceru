@@ -32,6 +32,11 @@ fn main() -> void {
     show(x::Instruction::Set8 { condition: x::Condition::Equal {}, dst: 4u8 });
     show(x::Instruction::Set8 { condition: x::Condition::NotEqual {}, dst: 15u8 });
     show(x::Instruction::Movzx8To64 { src: 12u8, dst: 10u8 });
+    show(x::Instruction::Jump8 { displacement: -128 });
+    show(x::Instruction::Jump32 { displacement: 128 });
+    show(x::Instruction::JumpIf8 { condition: x::Condition::AboveEqual {}, displacement: 8 });
+    show(x::Instruction::JumpIf32 { condition: x::Condition::Overflow {}, displacement: -129 });
+    show(x::Instruction::Call32 { displacement: -5 });
     show(x::Instruction::Ret {});
     show(x::Instruction::MovAbs64 { value: 0u64, dst: 16u8 });
     show(x::Instruction::Add64 { src: 255u8, dst: 1u8 });
