@@ -159,7 +159,7 @@ Registers are numbered 0 through 15. `InvalidRegister` reports the first invalid
 
 `Load64` and `Store64` add a signed 32-bit displacement to a base register. For example, `32(%rsp)` addresses the byte 32 bytes above rsp. A displacement from −128 to 127 fits in one byte. Larger magnitudes outside that range take four bytes. Zero takes one byte for rbp and r13 and is omitted for all other bases.
 
-Run these commands from the repository root with Cerune 0.11.0 or a development build. [Example tests](cerune/encoding.ceru) check exact bytes and invalid operands.
+Run these commands from the repository root with Cerune v0.12.0. [Example tests](cerune/encoding.ceru) check exact bytes and invalid operands.
 
 [The instruction test](cerune/corpus.ceru) decodes 5,735 instructions covering 16 registers and nine conditions. The last group includes 149 jumps and calls, with displacements at both ends of the `i8` and `i32` ranges. `project test` runs four groups on HIR, MIR, SSA and VM. The groups produce 6,800, 6,836, 6,868 and 7,547 bytes respectively.
 
@@ -183,7 +183,7 @@ In the [example](cerune/label_tests.ceru), a jump at offset 0 targets offset 28.
 
 ### Build and link two objects
 
-Use [a development build of Cerune](https://github.com/Cerune-Lang/Cerune/tree/8ce1e371e90700611e2915c3ab2ebfddaced8a0b) for the little-endian functions in `std:bytes`. Check the four file creation grants and their SHA-256 in `project plan` and select an empty output directory.
+Use [Cerune v0.12.0](https://github.com/Cerune-Lang/Cerune/releases/tag/v0.12.0) for the little-endian functions in `std:bytes`. Check the four file creation grants and their SHA-256 in `project plan` and select an empty output directory.
 
 ```sh
 cerune project check --manifest Cerune.toml --allow-read .

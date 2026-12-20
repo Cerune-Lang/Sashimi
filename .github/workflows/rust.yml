@@ -28,9 +28,9 @@ jobs:
         run: |
           node scripts/check-docs.cjs
           node --test scripts/check-docs.test.cjs
-      - uses: Cerune-Lang/setup-cerune@664badd0a1afaf8ac2e21f21433e4808cb8a173f
+      - uses: Cerune-Lang/setup-cerune@24c96657c764d3f2a61749d9f3815464ad10cae2
         with:
-          version: '0.11.0'
+          version: '0.12.0'
       - name: Check the Cerune encoder and its register tests
         run: |
           cerune check cerune/x64.ceru
@@ -65,26 +65,21 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - name: Install Cerune
+        uses: Cerune-Lang/setup-cerune@24c96657c764d3f2a61749d9f3815464ad10cae2
         with:
-          repository: Cerune-Lang/Cerune
-          ref: 8ce1e371e90700611e2915c3ab2ebfddaced8a0b # std:bytes little-endian fields
-          path: target/compiler
-          persist-credentials: false
+          version: '0.12.0'
       - uses: dtolnay/rust-toolchain@stable
-      - name: Build the development compiler
-        run: cargo build --locked --manifest-path target/compiler/Cargo.toml --bin cerune
       - name: Check object fields and compare four routes
         shell: bash
         run: |
           set -euo pipefail
-          compiler=target/compiler/target/debug/cerune
-          "$compiler" project check --manifest Cerune.toml --allow-read .
-          "$compiler" project test --manifest Cerune.toml --tests Cerune.object.test.toml --allow-read .
+          cerune project check --manifest Cerune.toml --allow-read .
+          cerune project test --manifest Cerune.toml --tests Cerune.object.test.toml --allow-read .
           for route in hir mir ssa vm; do
             out="target/pair-$route"
-            mkdir "$out"
-            "$compiler" project run object-pair --manifest Cerune.toml --allow-read . \
+            mkdir -p "$out"
+            cerune project run object-pair --manifest Cerune.toml --allow-read . \
               --permissions-sha256 af652a9fff2b49e8906ed4ea397be4a02f7f5867c2ebd47d4bf836ecbf8dc8b9 \
               --route "$route" --file-root "$out" > "$out/positions.txt"
             for file in first.o second.o first.obj second.obj positions.txt; do

@@ -159,7 +159,7 @@ retq
 
 `Load64` と `Store64` は、基点のレジスタに符号付き32ビットの変位を加えた位置を使います。たとえば `32(%rsp)` はrspの値から32バイト先です。変位が−128〜127なら1バイト、範囲外なら4バイトで記録します。変位0はrbpとr13のときだけ1バイト残します。
 
-リポジトリのルートでCerune 0.11.0または開発版を使います。[テスト](cerune/encoding.ceru)は上の例や不正入力を検査します。
+リポジトリのルートでCerune v0.12.0を使います。[テスト](cerune/encoding.ceru)は上の例や不正入力を検査します。
 
 [命令の検査](cerune/corpus.ceru)では、16本のレジスタと9通りの条件を使い、5,735命令からオペランドを読み戻します。最後の組には、`i8`・`i32` の最小値と最大値を含む149件のジャンプと呼出しがあります。`project test` で4組を HIR・MIR・SSA・VM で実行し、順に6,800、6,836、6,868、7,547バイトを確認します。
 
@@ -183,7 +183,7 @@ cerune run cerune/corpus.ceru -- 4-7 --dump
 
 ### 2 つの Object を作ってリンクする
 
-[開発版 Cerune](https://github.com/Cerune-Lang/Cerune/tree/8ce1e371e90700611e2915c3ab2ebfddaced8a0b) の `std:bytes` を使います。下の `project plan` で新規作成の対象が 4 ファイルだけであることと、権限の SHA-256 を確認し、空の出力先を指定します。
+[Cerune v0.12.0](https://github.com/Cerune-Lang/Cerune/releases/tag/v0.12.0) の `std:bytes` を使います。下の `project plan` で新規作成の対象が 4 ファイルだけであることと、権限の SHA-256 を確認し、空の出力先を指定します。
 
 ```sh
 cerune project check --manifest Cerune.toml --allow-read .
