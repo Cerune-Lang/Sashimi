@@ -10,7 +10,7 @@
 | --- | --- |
 | `Program::new(Target)` | Linux GNU／Windows MSVCのx86-64を明示。実行中OSから選ばない |
 | `declare(name, Linkage)` | Program内のSymbolIdを返す。Local／Globalは一度だけ定義必須、Externalは定義禁止 |
-| `push(EntryKind, Provenance)` | 入力順のEntryIdを返す。Section／Label／Instruction／Data／Data32／Data64／Align／Marker |
+| `push(EntryKind, Provenance)` | 入力順のEntryIdを返す。Section／Label／Instruction／Data／CString／Data32／Data64／Align／Marker |
 | `Operand::Symbol`／`RipRelative` | 明示したシンボルへの分岐／RIP相対参照。文字列から意味を推測しない |
 | `assemble_program(&Program)` | Objectと項目・シンボル・参照の位置を返す |
 | `render_asm(&Program)` | 同じ入力を検証し、targetに適したAT&T形式ASMを返す |
@@ -26,12 +26,15 @@ IDは各入力配列の番号です。別Program間や配列を編集した前�
 | --- | --- |
 | セクション | Text／ReadOnlyData／Data。ラベル・命令・データ・整列・Markerの前に明示選択が必要 |
 | データ | 生バイトを保持。NUL追加、改行変換、Unicode正規化なし。空Dataセクションも保持 |
+| CString | UTF-8 の末尾に NUL を1個足します。途中の NUL と改行を含めて元のバイトを保ちます。 |
 | Data32／Data64 | u32／u64のビット列を4／8バイトのlittle-endianで保持し、ASMは.long／.quadで幅を表示。値変換・暗黙の整列なし。浮動小数の意味は呼出し元が持つ |
 | Align | 2の冪の指数。ELFは0〜16、COFFは0〜13。Textは0x90、他は0で埋め、Objectのセクション整列にも反映。Objectの最小整列は16バイト |
 | 分岐 | call、jmp、16条件のjcc。固定の32bit変位で符号化し、Text内参照は直接解決。短い分岐への最適化なし |
 | ELF | 外部分岐はPLT32、他セクション・外部データへのRIP参照はPC32。ASMの外部分岐にも `@PLT` を明示 |
 | COFF | 未解決参照はREL32。命令末尾の即値を含めたaddendを反映 |
 | int | 現行エンコーダと同じ `int $0x29` のみ |
+
+`CString` の ASM 表示では ASCII の書式文字列に `.asciz` を使います。途中の NUL、ASCII 以外の文字、LF 以外の制御文字がある場合は `.byte` で各バイトを示します。
 
 同じProgram内のText定義への参照はローカルに解決します。Globalは公開属性であり、リンク時に他の定義へ差し替えるinterpositionを表しません。外部データのRIP参照がPIEで利用可能かはリンカ・配置にも依存し、GOT/TLS等は未対応です。
 
@@ -51,6 +54,19 @@ IDは各入力配列の番号です。別Program間や配列を編集した前�
 ELF は先頭の0番を空の項目に使います。例えば `api` の呼出し2か所には、どちらも ELF なら3番、COFF なら2番を記録します。
 
 現在のエンコーダは最大1,000,000個のシンボルを扱います。上限を超えると実際の個数と上限を表示します。セクションのサイズが大きすぎる場合は、該当セクションの番号とバイト数を表示します。
+
+### 同じ位置にある名前を保存する
+
+1つの命令にソースの名前と MIR の名前が付くことがあります。両方の名前から命令を探せるように、同じ位置を指す名前も1件ずつ表に残します。
+
+| 形式 | シンボル1件 | 名前の置き場所 |
+| --- | ---: | --- |
+| ELF64 | 24バイト | `.strtab` の先頭を NUL にして、各行には名前の開始位置を32ビットで記録します。 |
+| COFF | 18バイト | 8バイトまでは行の中に書きます。9バイト以上なら文字列表へ置き、表の長さを記した先頭4バイトも含めて位置を数えます。 |
+
+型付きの入力では、書き出しが終わるまで `Program` が持つ名前を参照します。各表の長さからファイルの配置を計算して出力用の領域を確保し、名前を末尾に追加しながら対応する行に位置を記録します。返された `Artifact` は入力を破棄した後でも読めます。
+
+[比較試験](../../src/object/tests.rs)では同じ位置に514件の名前を付け、8バイトと9バイトの名前を含む Object 全体を移行時のエンコーダの出力と照合します。
 
 ## 出自の読み方
 
@@ -82,10 +98,8 @@ Windowsではtargetを `x86_64-pc-windows-msvc` にし、対応するclang/linke
 
 単体テストでは両targetの原本とのObject比較、全分岐、再配置レコード、後続即値、出自の不変性、空区間、整列ヘッダ、異常入力を検証します。固定fixtureのハッシュも維持します。
 
-## 後続の作業
+## Cerune からの利用
 
-Ceruneの命令選択・runtime補助はまだ既存ASM入力を使います。次は型付きProgram構築へ移し、既存135例・MIR/SSA・出自注釈・失敗診断・I/O順を比較します。
+[移行後の Cerune](https://github.com/Cerune-Lang/Cerune/pull/191) は LIR から型付きの `Program` を作り、同じ入力で ASM と Object を生成します。Windows のファイル操作などで使う64ビット汎用レジスタ経由の間接呼出しは、[命令と出力の試験](../../src/typed/tests.rs)で確かめます。
 
-任意セクション、データ内ポインタ再配置、間接call/jmp、GOT/TLS、動的リンク、リンク後アドレスの対応表、安定API、CLIは未対応です。外部リンカや実行器をライブラリから暗黙に呼び出しません。
-
-`CString(String)` はUTF-8バイト列の末尾へNULを1個追加します。内部のNULも保持し、正規化や暗黙の整列は行いません。ASCIIの書式文字列はエスケープした `.asciz` として読み取れる形で表示し、内部NUL・非ASCII・LF以外の制御文字は `.byte` 列で厳密に表示します。
+任意のセクション、データ内ポインタの再配置、間接ジャンプ、GOT/TLS、動的リンク、リンク後のアドレス対応、公開 API の安定化、CLI は今後の課題です。外部リンカの選択と実行は呼出し元が担当します。

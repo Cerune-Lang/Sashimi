@@ -10,7 +10,7 @@ Stage 2 of the [overall design](typed-assembly.en.md). One `Program` produces as
 | --- | --- |
 | `Program::new(Target)` | Explicit x86-64 Linux GNU or Windows MSVC target; never inferred from the running OS |
 | `declare(name, Linkage)` | Returns a Program-local SymbolId. Local/Global require exactly one definition; External forbids definitions |
-| `push(EntryKind, Provenance)` | Returns an input-order EntryId: Section, Label, Instruction, Data, Data32, Data64, Align or Marker |
+| `push(EntryKind, Provenance)` | Returns an input-order EntryId: Section, Label, Instruction, Data, CString, Data32, Data64, Align or Marker |
 | `Operand::Symbol` / `RipRelative` | Explicit branch / RIP-relative symbol references; no name-based meaning |
 | `assemble_program(&Program)` | Returns object bytes and entry, symbol and reference locations |
 | `render_asm(&Program)` | Validates the same input and renders target-specific AT&T assembly |
@@ -26,12 +26,15 @@ Symbol names follow `[A-Za-z_.][A-Za-z0-9_.]*`, excluding a lone `.`. Duplicate 
 | --- | --- |
 | Sections | Text, ReadOnlyData, Data; explicitly select one before labels, instructions, data, alignment or markers |
 | Data | Preserve raw bytes; no implicit NUL, newline conversion or Unicode normalization. Empty Data sections are retained |
+| CString | Appends one NUL to the UTF-8 bytes and keeps embedded NULs and line endings. |
 | Data32 / Data64 | Store u32/u64 bit patterns as 4/8 little-endian bytes and render .long/.quad. No value conversion or implicit alignment; floating-point meaning belongs to the caller |
 | Align | Power-of-two exponent: 0–16 for ELF, 0–13 for COFF. Fill Text with 0x90 and other sections with zero; also set object section alignment. Minimum object alignment is 16 bytes |
 | Branches | call, jmp and 16 jcc conditions, using fixed 32-bit displacements. Resolve Text references directly; no short-branch optimization |
 | ELF | PLT32 for external branches; PC32 for RIP references to other sections or external data. Assembly also explicitly uses `@PLT` for external branches |
 | COFF | REL32 for unresolved references, including addends for trailing instruction immediates |
 | int | Only `int $0x29`, matching the existing encoder |
+
+`CString` renders ASCII format strings with `.asciz`. Embedded NULs, non-ASCII bytes and control characters other than LF use `.byte` sequences.
 
 References to Text definitions within the Program resolve locally. Global means export visibility, not link-time interposition by another definition. Whether external-data RIP references work with PIE also depends on linker/layout; GOT/TLS are unsupported.
 
@@ -51,6 +54,19 @@ The [relocation test](../../src/object/tests.rs) reads data addresses and calls 
 ELF reserves index 0 for a null entry. Both calls to `api` therefore use index 3 in ELF and index 2 in COFF.
 
 The current encoder accepts up to 1,000,000 symbols. If the count exceeds this limit, the diagnostic includes both numbers. If a section is too large, the diagnostic identifies the section by index and gives its size in bytes.
+
+### Preserving names at the same position
+
+A source label and a MIR label can point to the same instruction. Each name keeps its own row so that a reader can find that instruction by either name.
+
+| Format | Bytes per symbol | Name storage |
+| --- | ---: | --- |
+| ELF64 | 24 | The first byte of `.strtab` is NUL. Each row records the starting offset of its name in 32 bits. |
+| COFF | 18 | Names up to eight bytes fit in the row. Longer names go into a string table whose offsets include its four-byte length field. |
+
+For typed input, the writer borrows names from the `Program`. It calculates the file layout from the table sizes, reserves the output buffer, and fills in row offsets as it appends the names. The returned `Artifact` remains readable after the input is dropped.
+
+The [comparison test](../../src/object/tests.rs) places 514 names at one position, including eight- and nine-byte names, then compares the entire object with the frozen encoder’s output.
 
 ## Reading provenance
 
@@ -82,10 +98,8 @@ On Windows, select `x86_64-pc-windows-msvc` and link `program.o` and `program.s`
 
 Unit tests check object equality with the frozen extraction on both targets, all branches, relocation records, trailing immediates, provenance invariance, empty ranges, alignment headers and invalid input. Fixture hashes remain unchanged.
 
-## Subsequent work
+## How Cerune uses the API
 
-Cerune instruction selection and runtime helpers still use the existing assembly-text input. Next migrate them to typed Program construction and compare the existing 135 examples, MIR/SSA, origin annotations, failure diagnostics and I/O ordering.
+[Since the migration](https://github.com/Cerune-Lang/Cerune/pull/191), Cerune builds a typed `Program` from LIR and uses it for assembly and object output. The [instruction tests](../../src/typed/tests.rs) cover indirect calls through 64-bit general-purpose registers, used for operations such as Windows file access.
 
-Arbitrary sections, pointer relocations in data, indirect calls/jumps, GOT/TLS, dynamic linking, linked-address mappings, stable APIs and a CLI remain unsupported. The library never invokes an external linker or executor implicitly.
-
-`CString(String)` appends one NUL to the UTF-8 bytes, preserving embedded NULs without normalization or implicit alignment. ASCII format strings render readably as escaped `.asciz`; embedded NULs, non-ASCII bytes and control characters other than LF use exact `.byte` sequences.
+Future work includes arbitrary sections, pointer relocations in data, indirect jumps, GOT/TLS, dynamic linking, linked-address mappings, API stability and a CLI. The caller chooses and runs the external linker.

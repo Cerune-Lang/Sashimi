@@ -1,7 +1,7 @@
 use super::{Fixup, Object, Symbol, encode};
 use std::collections::{BTreeMap, BTreeSet};
 
-pub(super) fn assemble(assembly: &str) -> Result<Object, String> {
+pub(super) fn assemble(assembly: &str) -> Result<Object<'_>, String> {
     let mut sections = [Vec::new(), Vec::new(), Vec::new()];
     let mut current = 1;
     let mut symbols = BTreeMap::new();
@@ -15,7 +15,7 @@ pub(super) fn assemble(assembly: &str) -> Result<Object, String> {
         let result: Result<(), String> = (|| {
             if let Some(name) = line.strip_suffix(':') {
                 if symbols
-                    .insert(name.to_owned(), (current, sections[current].len()))
+                    .insert(name, (current, sections[current].len()))
                     .is_some()
                 {
                     return Err(format!("duplicate label {name}"));
@@ -39,7 +39,7 @@ pub(super) fn assemble(assembly: &str) -> Result<Object, String> {
                 return Ok(());
             }
             if let Some(name) = line.strip_prefix(".globl ") {
-                globals.insert(name.to_owned());
+                globals.insert(name);
                 return Ok(());
             }
             if let Some(value) = line.strip_prefix(".p2align ") {
@@ -104,7 +104,7 @@ pub(super) fn assemble(assembly: &str) -> Result<Object, String> {
     let mut relocations = Vec::<Fixup>::new();
     let mut externals = BTreeSet::new();
     for fixup in fixups {
-        if let Some(&(section, offset)) = symbols.get(&fixup.symbol) {
+        if let Some(&(section, offset)) = symbols.get(fixup.symbol.as_str()) {
             if section == 0 {
                 let displacement =
                     i32::try_from(offset as i64 + fixup.addend - fixup.offset as i64)
@@ -123,19 +123,19 @@ pub(super) fn assemble(assembly: &str) -> Result<Object, String> {
     let mut all: Vec<_> = symbols
         .into_iter()
         .map(|(name, (section, offset))| Symbol {
-            global: globals.contains(&name),
-            name,
+            global: globals.contains(name),
+            name: name.into(),
             section: Some(section),
             offset,
         })
         .collect();
     all.extend(externals.into_iter().map(|name| Symbol {
-        name,
+        name: name.into(),
         section: None,
         offset: 0,
         global: true,
     }));
-    all.sort_by(|a, b| (a.global, &a.name).cmp(&(b.global, &b.name)));
+    all.sort_unstable_by(|a, b| (a.global, &a.name).cmp(&(b.global, &b.name)));
     Ok(Object {
         alignments: [16; 3],
         include_data: false,

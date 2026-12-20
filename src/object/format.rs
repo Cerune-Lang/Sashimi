@@ -8,7 +8,7 @@ fn append(bytes: &mut Vec<u8>, value: u64, width: usize) {
 }
 fn string(table: &mut Vec<u8>, name: &str) -> u64 {
     let offset = table.len() as u64;
-    table.extend(name.bytes());
+    table.extend_from_slice(name.as_bytes());
     table.push(0);
     offset
 }
@@ -37,7 +37,7 @@ fn symbol_index(object: &Object, name: &str) -> Result<usize, String> {
     let find = |global| {
         object
             .symbols
-            .binary_search_by(|s| (s.global, s.name.as_str()).cmp(&(global, name)))
+            .binary_search_by(|s| (s.global, s.name.as_ref()).cmp(&(global, name)))
     };
     find(false)
         .or_else(|_| find(true))
@@ -55,34 +55,30 @@ pub(super) fn write(object: &Object, target: Target) -> Result<Vec<u8>, String> 
     }
 }
 
+fn output_buffer(length: u64) -> Result<Vec<u8>, String> {
+    let mut bytes = Vec::new();
+    let capacity = usize::try_from(length).map_err(|_| "object exceeds host address space")?;
+    bytes
+        .try_reserve_exact(capacity)
+        .map_err(|_| format!("cannot allocate {length} bytes for object"))?;
+    Ok(bytes)
+}
+
+// The first byte of .strtab is NUL. ELF64 stores the start of each name
+// in a 32-bit field, even when the section size itself needs more bits.
+fn elf_name_bytes(lengths: impl Iterator<Item = usize>) -> Result<u64, String> {
+    let mut next = 1u64;
+    for length in lengths {
+        if next > u32::MAX as u64 {
+            return Err("ELF symbol name offset exceeds 32 bits".into());
+        }
+        next += length as u64 + 1;
+    }
+    Ok(next)
+}
+
 fn elf(object: &Object) -> Result<Vec<u8>, String> {
-    let mut names = vec![0];
-    let mut symbols = vec![0; 24];
-    for symbol in &object.symbols {
-        append(&mut symbols, string(&mut names, &symbol.name), 4);
-        symbols.push(if symbol.global { 0x10 } else { 0 });
-        symbols.push(0);
-        append(
-            &mut symbols,
-            symbol.section.map_or(0, |s| if s == 2 { 8 } else { s + 1 }) as u64,
-            2,
-        );
-        append(&mut symbols, symbol.offset as u64, 8);
-        append(&mut symbols, 0, 8);
-    }
-    let mut relocations = Vec::new();
-    for relocation in &object.relocations {
-        // ELF reserves symbol zero for the null entry.
-        let index = symbol_index(object, &relocation.symbol)? + 1;
-        append(&mut relocations, relocation.offset as u64, 8);
-        // 外部呼び出しはPLT32、データへのRIP相対参照はPC32です。
-        append(
-            &mut relocations,
-            ((index as u64) << 32) | if relocation.call { 4 } else { 2 },
-            8,
-        );
-        append(&mut relocations, relocation.addend as u64, 8);
-    }
+    let name_bytes = elf_name_bytes(object.symbols.iter().map(|s| s.name.len()))?;
     let mut section_names = vec![0];
     let mut section_offsets: Vec<_> = [
         ".text",
@@ -100,43 +96,79 @@ fn elf(object: &Object) -> Result<Vec<u8>, String> {
     if has_data {
         section_offsets.push(string(&mut section_names, ".data"));
     }
-    let mut data = vec![
-        object.sections[0].as_slice(),
-        object.sections[1].as_slice(),
-        relocations.as_slice(),
-        symbols.as_slice(),
-        names.as_slice(),
-        section_names.as_slice(),
-        &[],
+    let mut sizes = vec![
+        object.sections[0].len() as u64,
+        object.sections[1].len() as u64,
+        24 * object.relocations.len() as u64,
+        24 * (object.symbols.len() as u64 + 1),
+        name_bytes,
+        section_names.len() as u64,
+        0,
     ];
     let mut alignments = vec![object.alignments[0], object.alignments[1], 8, 8, 1, 1, 1];
     if has_data {
-        data.push(&object.sections[2]);
+        sizes.push(object.sections[2].len() as u64);
         alignments.push(object.alignments[2]);
     }
-    let section_count = data.len() + 1;
-    let mut bytes = vec![0; 64];
-    let mut offsets = Vec::new();
-    for (section, alignment) in data.iter().zip(alignments.iter().copied()) {
-        bytes.resize(bytes.len().next_multiple_of(alignment), 0);
-        offsets.push(bytes.len());
-        bytes.extend_from_slice(section);
+    let section_count = sizes.len() + 1;
+    let mut end = 64u64;
+    let mut offsets = Vec::with_capacity(sizes.len());
+    for (&size, &alignment) in sizes.iter().zip(&alignments) {
+        let offset = end.next_multiple_of(alignment as u64);
+        offsets.push(offset);
+        end = offset + size;
     }
-    bytes.resize(bytes.len().next_multiple_of(8), 0);
-    let shoff = bytes.len();
-    bytes.resize(shoff + section_count * 64, 0);
+    let shoff = end.next_multiple_of(8);
+    let mut bytes = output_buffer(shoff + section_count as u64 * 64)?;
+    bytes.resize(offsets[0] as usize, 0);
+    bytes.extend_from_slice(&object.sections[0]);
+    bytes.resize(offsets[1] as usize, 0);
+    bytes.extend_from_slice(&object.sections[1]);
+    bytes.resize(offsets[2] as usize, 0);
+    for relocation in &object.relocations {
+        // ELF reserves symbol zero for the null entry.
+        let index = symbol_index(object, &relocation.symbol)? + 1;
+        append(&mut bytes, relocation.offset as u64, 8);
+        // 外部呼び出しはPLT32、データへのRIP相対参照はPC32です。
+        append(
+            &mut bytes,
+            ((index as u64) << 32) | if relocation.call { 4 } else { 2 },
+            8,
+        );
+        append(&mut bytes, relocation.addend as u64, 8);
+    }
+    // Leave row zero empty. Each following row points into the string
+    // table that immediately follows all of the rows.
+    let names = offsets[4] as usize;
+    bytes.resize(names + 1, 0);
+    for (index, symbol) in object.symbols.iter().enumerate() {
+        let row = offsets[3] as usize + (index + 1) * 24;
+        let name = string(&mut bytes, &symbol.name) - names as u64;
+        put(&mut bytes, row, name, 4);
+        bytes[row + 4] = if symbol.global { 0x10 } else { 0 };
+        let section = symbol.section.map_or(0, |s| if s == 2 { 8 } else { s + 1 });
+        put(&mut bytes, row + 6, section as u64, 2);
+        put(&mut bytes, row + 8, symbol.offset as u64, 8);
+    }
+    debug_assert_eq!(bytes.len() as u64, offsets[5]);
+    bytes.extend_from_slice(&section_names);
+    if has_data {
+        bytes.resize(offsets[7] as usize, 0);
+        bytes.extend_from_slice(&object.sections[2]);
+    }
+    bytes.resize(shoff as usize + section_count * 64, 0);
     bytes[..7].copy_from_slice(b"\x7fELF\x02\x01\x01");
     put(&mut bytes, 16, 1, 2);
     put(&mut bytes, 18, 62, 2);
     put(&mut bytes, 20, 1, 4);
-    put(&mut bytes, 40, shoff as u64, 8);
+    put(&mut bytes, 40, shoff, 8);
     put(&mut bytes, 52, 64, 2);
     put(&mut bytes, 58, 64, 2);
     put(&mut bytes, 60, section_count as u64, 2);
     put(&mut bytes, 62, 6, 2);
     let first_global = object.symbols.partition_point(|s| !s.global) + 1;
-    for index in 0..data.len() {
-        let header = shoff + (index + 1) * 64;
+    for index in 0..sizes.len() {
+        let header = shoff as usize + (index + 1) * 64;
         put(&mut bytes, header, section_offsets[index], 4);
         put(
             &mut bytes,
@@ -160,8 +192,8 @@ fn elf(object: &Object) -> Result<Vec<u8>, String> {
             },
             8,
         );
-        put(&mut bytes, header + 24, offsets[index] as u64, 8);
-        put(&mut bytes, header + 32, data[index].len() as u64, 8);
+        put(&mut bytes, header + 24, offsets[index], 8);
+        put(&mut bytes, header + 32, sizes[index], 8);
         put(
             &mut bytes,
             header + 40,
@@ -220,7 +252,8 @@ fn coff(object: &Object) -> Result<Vec<u8>, String> {
     if length > u32::MAX as u64 {
         return Err("COFF object positions exceed 32 bits".into());
     }
-    let mut bytes = vec![0; 20 + section_count * 40];
+    let mut bytes = output_buffer(length)?;
+    bytes.resize(20 + section_count * 40, 0);
     let mut offsets = Vec::new();
     for section in &object.sections[..section_count] {
         offsets.push(bytes.len());
@@ -243,25 +276,24 @@ fn coff(object: &Object) -> Result<Vec<u8>, String> {
         append(&mut bytes, 4, 2);
     }
     let symbol_offset = bytes.len();
-    let mut names = vec![0; 4];
-    for symbol in &object.symbols {
+    let names = symbol_offset + object.symbols.len() * 18;
+    bytes.resize(names + 4, 0);
+    for (index, symbol) in object.symbols.iter().enumerate() {
+        let row = symbol_offset + index * 18;
         if symbol.name.len() <= 8 {
-            let start = bytes.len();
-            bytes.extend(symbol.name.bytes());
-            bytes.resize(start + 8, 0);
+            bytes[row..row + symbol.name.len()].copy_from_slice(symbol.name.as_bytes());
         } else {
-            append(&mut bytes, 0, 4);
-            append(&mut bytes, string(&mut names, &symbol.name), 4);
+            let name = string(&mut bytes, &symbol.name) - names as u64;
+            put(&mut bytes, row + 4, name, 4);
         }
-        append(&mut bytes, symbol.offset as u64, 4);
-        append(&mut bytes, symbol.section.map_or(0, |s| s + 1) as u64, 2);
-        append(&mut bytes, 0, 2);
-        bytes.push(if symbol.global { 2 } else { 3 });
-        bytes.push(0);
+        put(&mut bytes, row + 8, symbol.offset as u64, 4);
+        let section = symbol.section.map_or(0, |s| s + 1);
+        put(&mut bytes, row + 12, section as u64, 2);
+        bytes[row + 16] = if symbol.global { 2 } else { 3 };
     }
-    let length = names.len() as u64;
-    put(&mut names, 0, length, 4);
-    bytes.extend(names);
+    let name_bytes = bytes.len() - names;
+    put(&mut bytes, names, name_bytes as u64, 4);
+    debug_assert_eq!(bytes.len() as u64, length);
     put(&mut bytes, 0, 0x8664, 2);
     put(&mut bytes, 2, section_count as u64, 2);
     // TimeDateStampは0固定。入力とターゲットだけで成果物を再現できます。
@@ -302,7 +334,17 @@ fn coff(object: &Object) -> Result<Vec<u8>, String> {
 
 #[cfg(test)]
 mod tests {
-    use super::check_limits;
+    use super::{check_limits, elf_name_bytes};
+
+    #[test]
+    fn elf_checks_each_start_including_the_initial_and_trailing_nuls() {
+        let max = u32::MAX as usize;
+        assert_eq!(elf_name_bytes([max - 2, 1].into_iter()), Ok(max as u64 + 2));
+        assert_eq!(
+            elf_name_bytes([max - 1, 1].into_iter()).unwrap_err(),
+            "ELF symbol name offset exceeds 32 bits"
+        );
+    }
 
     #[test]
     fn symbol_limit_includes_the_last_slot_and_reports_the_count() {
