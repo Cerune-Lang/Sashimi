@@ -155,7 +155,7 @@ retq
 | `Jump32`、`Call32` | `i32` | 5 |
 | `JumpIf32` | `i32` | 6 |
 
-レジスタ番号は0〜15です。範囲外なら `InvalidRegister` が最初の不正な番号を返します。2つのレジスタを使う命令は、先に書いたオペランドから調べます。ラベルの参照とELF64／COFFの生成は、引き続きRust版が担当します。
+レジスタ番号は0〜15です。範囲外なら `InvalidRegister` が最初の不正な番号を返します。2つのレジスタを使う命令は、先に書いたオペランドから調べます。外部シンボルの参照と ELF64／COFF の生成は Rust 版が担当します。
 
 `Load64` と `Store64` は、基点のレジスタに符号付き32ビットの変位を加えた位置を使います。たとえば `32(%rsp)` はrspの値から32バイト先です。変位が−128〜127なら1バイト、範囲外なら4バイトで記録します。変位0はrbpとr13のときだけ1バイト残します。
 
@@ -171,6 +171,14 @@ cerune project test --manifest Cerune.toml --tests Cerune.test.toml --allow-read
 cerune run cerune/corpus.ceru -- --dump
 cerune run cerune/corpus.ceru -- 4-7 --dump
 ```
+
+### ラベルを使って分岐先を指定する
+
+[labels.ceru](cerune/labels.ceru) の `assemble(borrow items)` に、位置を示す `Label`、命令を置く `Emit`、ラベルを指す分岐や呼出し `To` を順に渡します。ラベル番号には 0 から項目数より 1 小さい値までを使えます。
+
+[実行例](cerune/label_tests.ceru) の先頭では、位置 0 のジャンプが位置 28 を指します。次の命令は位置 2 から始まるので、距離は 26 です。機械語は `eb 1a` になります。戻り値の `offsets[i]` から `offsets[i + 1]` の直前までが項目 `i` のバイト列です。ラベルでは両方の値が同じです。
+
+`Jump8` と `JumpIf8` で届く距離は −128〜127 バイトです。届かないときは `OutOfRange` が項目番号とラベル番号、必要な距離を返します。呼出し側で `Jump32` や `JumpIf32` を選び直せます。
 
 ## 対応範囲と制限
 
