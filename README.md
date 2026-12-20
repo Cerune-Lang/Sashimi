@@ -155,7 +155,7 @@ retq
 | `Jump32`、`Call32` | `i32` | 5 |
 | `JumpIf32` | `i32` | 6 |
 
-レジスタ番号は0〜15です。範囲外なら `InvalidRegister` が最初の不正な番号を返します。2つのレジスタを使う命令は、先に書いたオペランドから調べます。外部シンボルの参照と ELF64／COFF の生成は Rust 版が担当します。
+レジスタ番号は0〜15です。範囲外なら `InvalidRegister` が最初の不正な番号を返します。2つのレジスタを使う命令は、先に書いたオペランドから調べます。[外部参照の例](cerune/object_pair.ceru)では、呼出し先をリンク時に決めます。
 
 `Load64` と `Store64` は、基点のレジスタに符号付き32ビットの変位を加えた位置を使います。たとえば `32(%rsp)` はrspの値から32バイト先です。変位が−128〜127なら1バイト、範囲外なら4バイトで記録します。変位0はrbpとr13のときだけ1バイト残します。
 
@@ -166,7 +166,8 @@ retq
 `cerune run cerune/corpus.ceru` は合計の28,051バイトを表示します。`--dump` は1命令ずつ出力します。1組だけ調べるときは `--dump` の前に `0-3`、`4-7`、`8-11`、`12-15` のいずれかを指定します。
 
 ```sh
-cerune project check --manifest Cerune.toml --allow-read .
+cerune check cerune/x64.ceru
+cerune check cerune/labels.ceru
 cerune project test --manifest Cerune.toml --tests Cerune.test.toml --allow-read .
 cerune run cerune/corpus.ceru -- --dump
 cerune run cerune/corpus.ceru -- 4-7 --dump
@@ -179,6 +180,27 @@ cerune run cerune/corpus.ceru -- 4-7 --dump
 [実行例](cerune/label_tests.ceru) の先頭では、位置 0 のジャンプが位置 28 を指します。次の命令は位置 2 から始まるので、距離は 26 です。機械語は `eb 1a` になります。戻り値の `offsets[i]` から `offsets[i + 1]` の直前までが項目 `i` のバイト列です。ラベルでは両方の値が同じです。
 
 `Jump8` と `JumpIf8` で届く距離は −128〜127 バイトです。届かないときは `OutOfRange` が項目番号とラベル番号、必要な距離を返します。呼出し側で `Jump32` や `JumpIf32` を選び直せます。
+
+### 2 つの Object を作ってリンクする
+
+[開発版 Cerune](https://github.com/Cerune-Lang/Cerune/tree/8ce1e371e90700611e2915c3ab2ebfddaced8a0b) の `std:bytes` を使います。下の `project plan` で新規作成の対象が 4 ファイルだけであることと、権限の SHA-256 を確認し、空の出力先を指定します。
+
+```sh
+cerune project check --manifest Cerune.toml --allow-read .
+cerune project test --manifest Cerune.toml --tests Cerune.object.test.toml --allow-read .
+cerune project plan object-pair --manifest Cerune.toml
+mkdir -p target/pair
+cerune project run object-pair --manifest Cerune.toml --allow-read . --permissions-sha256 af652a9fff2b49e8906ed4ea397be4a02f7f5867c2ebd47d4bf836ecbf8dc8b9 --file-root target/pair
+```
+
+[実行例](cerune/object_pair.ceru) の `first` は `main` から外部関数 `ribune_answer` にジャンプします。`second` がその関数を定義します。実行すると終了コードは 37 です。
+
+| 対象 | リンクするコマンド | 位置 1 の参照を表す方法 |
+| --- | --- | --- |
+| Linux x86-64 | `clang target/pair/first.o target/pair/second.o -o target/pair/app` | ELF64 の PLT32、加数 −4 |
+| Windows x86-64 | `clang target/pair/first.obj target/pair/second.obj -o target/pair/app.exe` | COFF の REL32、命令内の 4 バイトはゼロ |
+
+[object.ceru](cerune/object.ceru) の `emit` は、指定した形式で `.text` とシンボル、外部参照を書きます。各参照は書込み位置の順に並べ、重ならない 4 バイトをゼロで用意します。返る位置はファイル先頭からのバイト数です。例の表示はファイル名、`[命令の先頭, 再配置表の先頭, ファイルの長さ]`、入力順のシンボル行の位置です。`first.o` では `main` のシンボル行が位置 176、ジャンプの命令が位置 64 にあります。
 
 ## 対応範囲と制限
 

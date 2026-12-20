@@ -1,0 +1,49 @@
+import "object.ceru" as obj;
+import "labels.ceru" as l;
+import "x64.ceru" as x;
+import "std:fs::bytes" as fs;
+
+fn save(path: string, format: obj::Format, borrow text: [u8],
+        borrow symbols: [obj::Symbol], borrow refs: [obj::Reference]) -> void {
+    match obj::emit(format, borrow text, borrow symbols, borrow refs) {
+        obj::Output::Invalid { reason: reason, index: i } => { print(reason); print(i); },
+        obj::Output::Object { data: data, text_at: code, symbol_rows: rows, relocations_at: rel } => {
+            fs::write_bytes_new(path, data, 4096);
+            print(path);
+            print([code, rel, array_len(data)]);
+            print(rows);
+        },
+    }
+}
+
+fn main() -> void {
+    // The jump passes the caller's return address through to ribune_answer.
+    call: = x::Instruction::Jump32 { displacement: 0 };
+    x::Encoding::Bytes { data: caller } = x::encode(call) else { print("caller"); return; };
+    exports: = [
+        obj::Symbol { name: "main", binding: obj::Binding::Global {}, offset: 0 },
+        obj::Symbol { name: "ribune_answer", binding: obj::Binding::External {}, offset: 0 },
+        obj::Symbol { name: "cerune_origin_n1_start", binding: obj::Binding::Local {}, offset: 0 },
+        obj::Symbol { name: "cerune_origin_mir_main_bb0", binding: obj::Binding::Local {}, offset: 0 }
+    ];
+    refs: = [obj::Reference { field: 1, symbol: 1, branch: true }];
+    program: = [
+        l::Item::Emit { op: x::Instruction::MovAbs64 { value: 37u64, dst: 0u8 } },
+        l::Item::To { form: l::Branch::Jump32 {}, label: 0 },
+        l::Item::Emit { op: x::Instruction::MovAbs64 { value: 1u64, dst: 0u8 } },
+        l::Item::Label { id: 0 },
+        l::Item::Emit { op: x::Instruction::Ret {} }
+    ];
+    l::Assembly::Text { data: provider, offsets: offsets } = l::assemble(borrow program) else {
+        print("provider"); return;
+    };
+    definitions: = [
+        obj::Symbol { name: "ribune_answer", binding: obj::Binding::Global {}, offset: 0 },
+        obj::Symbol { name: "marker_8", binding: obj::Binding::Local {}, offset: offsets[3] }
+    ];
+    none: = array_repeat::<obj::Reference>(refs[0], 0);
+    save("first.o", obj::Format::Elf64 {}, borrow caller, borrow exports, borrow refs);
+    save("second.o", obj::Format::Elf64 {}, borrow provider, borrow definitions, borrow none);
+    save("first.obj", obj::Format::Coff {}, borrow caller, borrow exports, borrow refs);
+    save("second.obj", obj::Format::Coff {}, borrow provider, borrow definitions, borrow none);
+}

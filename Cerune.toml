@@ -2,6 +2,7 @@ schema = 1
 
 [project]
 name = "sashimi"
+run-permissions = true
 
 [sources]
 roots = ["cerune"]
@@ -25,3 +26,15 @@ entry = "cerune/labels.ceru"
 [targets.label-tests]
 kind = "test"
 entry = "cerune/label_tests.ceru"
+
+[targets.object]
+kind = "library"
+entry = "cerune/object.ceru"
+
+[targets.object-pair]
+kind = "application"
+entry = "cerune/object_pair.ceru"
+
+[targets.object-tests]
+kind = "test"
+entry = "cerune/object_tests.ceru"

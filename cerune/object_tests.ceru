@@ -1,0 +1,62 @@
+import "object.ceru" as obj;
+import "std:bytes" as bytes;
+import "std:option" as opt;
+
+fn read(borrow data: [u8], at: i64, width: i64) -> u64 {
+    opt::Option::<u64>::Some { value: n } = bytes::read_le(borrow data, at, width) else {
+        print("field outside file"); return 0;
+    };
+    return n;
+}
+
+fn reject(borrow text: [u8], borrow symbols: [obj::Symbol], borrow refs: [obj::Reference]) -> void {
+    obj::Output::Invalid { reason: a, index: i } =
+        obj::emit(obj::Format::Elf64 {}, borrow text, borrow symbols, borrow refs) else { print("accepted ELF"); return; };
+    obj::Output::Invalid { reason: b, index: j } =
+        obj::emit(obj::Format::Coff {}, borrow text, borrow symbols, borrow refs) else { print("accepted COFF"); return; };
+    if a != b || i != j { print("different diagnostic"); }
+    print(a);
+    print(i);
+}
+
+fn main() -> void {
+    mut text: = array_repeat::<u8>(0u8, 8);
+    external: = obj::Symbol { name: "portname9", binding: obj::Binding::External {}, offset: 0 };
+    local: = obj::Symbol { name: "portname", binding: obj::Binding::Local {}, offset: 8 };
+    export: = obj::Symbol { name: "港", binding: obj::Binding::Global {}, offset: 0 };
+    symbols: = [external, local, export];
+    first: = obj::Reference { field: 0, symbol: 0, branch: false };
+    second: = obj::Reference { field: 4, symbol: 0, branch: true };
+    refs: = [first, second];
+    obj::Output::Object { data: elf, text_at: code, symbol_rows: rows, relocations_at: rel } =
+        obj::emit(obj::Format::Elf64 {}, borrow text, borrow symbols, borrow refs) else { print("ELF"); return; };
+    print([code, rel, rows[0], rows[1], rows[2]]);
+    print([read(borrow elf, rel + 8, 8), read(borrow elf, rel + 16, 8), read(borrow elf, rel + 32, 8)]);
+    obj::Output::Object { data: coff, text_at: begin, symbol_rows: table, relocations_at: at } =
+        obj::emit(obj::Format::Coff {}, borrow text, borrow symbols, borrow refs) else { print("COFF"); return; };
+    print([begin, at, table[0], table[1], table[2], array_len(coff)]);
+    print([read(borrow coff, at + 4, 4), read(borrow coff, at + 10, 4), read(borrow coff, at + 18, 2)]);
+    print([read(borrow coff, table[0] + 4, 4), read(borrow coff, table[1] + 7, 1), read(borrow coff, table[2], 3)]);
+
+    none: = array_repeat::<obj::Reference>(first, 0);
+    empty: = [obj::Symbol { name: "", binding: obj::Binding::Global {}, offset: 0 }];
+    reject(borrow text, borrow empty, borrow none);
+    nul: = [external, obj::Symbol { name: "a\0b", binding: obj::Binding::Local {}, offset: 0 }];
+    reject(borrow text, borrow nul, borrow none);
+    duplicate: = [external, export, obj::Symbol { name: "portname9", binding: obj::Binding::Local {}, offset: 1 }];
+    reject(borrow text, borrow duplicate, borrow none);
+    invalid: = [obj::Symbol { name: "x", binding: obj::Binding::External {}, offset: 1 }];
+    reject(borrow text, borrow invalid, borrow none);
+    outside: = [obj::Symbol { name: "x", binding: obj::Binding::Local {}, offset: 9 }];
+    reject(borrow text, borrow outside, borrow none);
+    overlap: = [first, obj::Reference { field: 3, symbol: 0, branch: false }];
+    reject(borrow text, borrow symbols, borrow overlap);
+    past: = [obj::Reference { field: 5, symbol: 0, branch: false }];
+    reject(borrow text, borrow symbols, borrow past);
+    missing: = [obj::Reference { field: 0, symbol: 3, branch: true }];
+    reject(borrow text, borrow symbols, borrow missing);
+    defined: = [obj::Reference { field: 0, symbol: 1, branch: true }];
+    reject(borrow text, borrow symbols, borrow defined);
+    text[7] = 1u8;
+    reject(borrow text, borrow symbols, borrow refs);
+}

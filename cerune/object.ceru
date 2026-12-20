@@ -1,0 +1,258 @@
+import "std:bytes" as bytes;
+
+pub enum Format { Elf64, Coff }
+pub enum Binding { Local, Global, External }
+pub type Symbol { name: string, binding: Binding, offset: i64 }
+// field is the first of four zero bytes in .text. symbol indexes the input.
+pub type Reference { field: i64, symbol: i64, branch: bool }
+pub enum Output {
+    Object { data: [u8], text_at: i64, symbol_rows: [i64], relocations_at: i64 },
+    Invalid { reason: string, index: i64 }
+}
+
+fn invalid(reason: string, index: i64) -> Output {
+    return Output::Invalid { reason: reason, index: index };
+}
+
+// Compare UTF-8 bytes, including names with a common prefix.
+fn before(a: string, b: string) -> bool {
+    for (mut i: = 0; i < byte_len(a) && i < byte_len(b); i = i + 1) {
+        if a[i] != b[i] { return a[i] < b[i]; }
+    }
+    return byte_len(a) < byte_len(b);
+}
+
+// Merge indices, leaving the caller's symbol numbers intact. Adjacent
+// equal names detect duplicates even across local and global bindings.
+fn by_name(borrow symbols: [Symbol]) -> [i64] {
+    count: = array_len(symbols);
+    mut order: = array_repeat::<i64>(0, count);
+    for (mut i: = 0; i < count; i = i + 1) { order[i] = i; }
+    mut next: = array_repeat::<i64>(0, count);
+    for (mut width: = 1; width < count; width = width * 2) {
+        for (mut start: = 0; start < count; start = start + 2 * width) {
+            mut mid: = start + width;
+            if mid > count { mid = count; }
+            mut end: = start + 2 * width;
+            if end > count { end = count; }
+            mut left: = start;
+            mut right: = mid;
+            for (mut i: = start; i < end; i = i + 1) {
+                if right < end && (left == mid || before(symbols[order[right]].name, symbols[order[left]].name)) {
+                    next[i] = order[right];
+                    right = right + 1;
+                } else {
+                    next[i] = order[left];
+                    left = left + 1;
+                }
+            }
+        }
+        order = next;
+    }
+    return order;
+}
+
+fn align(n: i64, unit: i64) -> i64 { return n + (unit - n % unit) % unit; }
+
+type Field { at: i64, width: i64, value: u64 }
+fn field(at: i64, width: i64, value: i64) -> Field {
+    return Field { at: at, width: width, value: u64(value) };
+}
+
+// Rust Sashimi's text-only layout. Keep .rodata and .note.GNU-stack
+// empty and reserve the first entry of the symbol and section tables.
+fn elf(borrow text: [u8], borrow symbols: [Symbol], borrow refs: [Reference],
+       borrow order: [i64], locals: i64, name_bytes: i64) -> Output {
+    section_names: = [".text", ".rodata", ".rela.text", ".symtab", ".strtab", ".shstrtab", ".note.GNU-stack"];
+    mut sh_size: = 1;
+    for (name: string in section_names) { sh_size = sh_size + byte_len(name) + 1; }
+    text_at: = 64;
+    rela: = align(text_at + array_len(text), 16);
+    table: = rela + 24 * array_len(refs);
+    names: = table + 24 * (array_len(symbols) + 1);
+    sh_names: = names + name_bytes;
+    headers: = align(sh_names + sh_size, 8);
+    mut data: = array_repeat::<u8>(0u8, headers + 8 * 64);
+    ident: [u8; 7] = [127, 69, 76, 70, 2, 1, 1];
+    for (i: i64, byte: u8 in ident) { data[i] = byte; }
+    head: = [
+        field(16, 2, 1), field(18, 2, 62), field(20, 4, 1), field(40, 8, headers),
+        field(52, 2, 64), field(58, 2, 64), field(60, 2, 8), field(62, 2, 6)
+    ];
+    for (f: Field in head) {
+        word: = bytes::encode_u64_le(f.value);
+        for (mut j: = 0; j < f.width; j = j + 1) { data[f.at + j] = word[j]; }
+    }
+    for (i: i64, byte: u8 in borrow text) { data[text_at + i] = byte; }
+    mut rows: = array_repeat::<i64>(0, array_len(symbols));
+    mut cursor: = 1;
+    for (i: i64, id: i64 in borrow order) {
+        sym: = symbols[id];
+        row: = table + 24 * (i + 1);
+        rows[id] = row;
+        name: = bytes::encode_u32_le(u32(cursor));
+        for (j: i64, byte: u8 in name) { data[row + j] = byte; }
+        if i >= locals { data[row + 4] = 16u8; }
+        if (sym.binding != Binding::External {}) { data[row + 6] = 1u8; }
+        value: = bytes::encode_u64_le(u64(sym.offset));
+        for (j: i64, byte: u8 in value) { data[row + 8 + j] = byte; }
+        for (mut j: = 0; j < byte_len(sym.name); j = j + 1) { data[names + cursor + j] = sym.name[j]; }
+        cursor = cursor + byte_len(sym.name) + 1;
+    }
+    for (i: i64, ref: Reference in borrow refs) {
+        at: = rela + 24 * i;
+        place: = bytes::encode_u64_le(u64(ref.field));
+        symbol: = bytes::encode_u32_le(u32((rows[ref.symbol] - table) / 24));
+        for (j: i64, byte: u8 in place) { data[at + j] = byte; }
+        data[at + 8] = 2u8; // R_X86_64_PC32
+        if ref.branch { data[at + 8] = 4u8; } // R_X86_64_PLT32
+        for (j: i64, byte: u8 in symbol) { data[at + 12 + j] = byte; }
+        // The next instruction starts four bytes after the field. A = -4.
+        data[at + 16] = 252u8;
+        for (mut j: = 17; j < 24; j = j + 1) { data[at + j] = 255u8; }
+    }
+
+    kinds: = [1, 1, 4, 2, 3, 3, 1];
+    flags: = [6, 2, 0, 0, 0, 0, 0];
+    starts: = [text_at, rela, rela, table, names, sh_names, sh_names + sh_size];
+    sizes: = [array_len(text), 0, table - rela, names - table, name_bytes, sh_size, 0];
+    links: = [0, 0, 4, 5, 0, 0, 0];
+    info: = [0, 0, 1, locals + 1, 0, 0, 0];
+    alignment: = [16, 16, 8, 8, 1, 1, 1];
+    stride: = [0, 0, 24, 24, 0, 0, 0];
+    cursor = 1;
+    for (i: i64, name: string in section_names) {
+        at: = headers + (i + 1) * 64;
+        fields: = [
+            field(0, 4, cursor), field(4, 4, kinds[i]), field(8, 8, flags[i]),
+            field(24, 8, starts[i]), field(32, 8, sizes[i]), field(40, 4, links[i]),
+            field(44, 4, info[i]), field(48, 8, alignment[i]), field(56, 8, stride[i])
+        ];
+        for (f: Field in fields) {
+            word: = bytes::encode_u64_le(f.value);
+            for (mut j: = 0; j < f.width; j = j + 1) { data[at + f.at + j] = word[j]; }
+        }
+        for (mut j: = 0; j < byte_len(name); j = j + 1) { data[sh_names + cursor + j] = name[j]; }
+        cursor = cursor + byte_len(name) + 1;
+    }
+    return Output::Object { data: data, text_at: text_at, symbol_rows: rows, relocations_at: rela };
+}
+
+// An eight-byte name occupies the entire inline slot, without a trailing NUL.
+fn needs_coff_string(name: string) -> bool { return byte_len(name) > 8; }
+
+fn coff(borrow text: [u8], borrow symbols: [Symbol], borrow refs: [Reference],
+        borrow order: [i64], locals: i64, name_bytes: i64) -> Output {
+    text_at: = 20 + 2 * 40;
+    relocations: = text_at + array_len(text);
+    table: = relocations + array_len(refs) * 10;
+    names: = table + array_len(symbols) * 18;
+    if names + name_bytes > 4294967295 { return invalid("coff-size", -1); }
+    mut data: = array_repeat::<u8>(0u8, names + name_bytes);
+    mut pointer: = 0;
+    if array_len(refs) > 0 { pointer = relocations; }
+    // AMD64, two sections, timestamp zero, 16-byte section alignment.
+    fields: = [
+        field(0, 2, 34404), field(2, 2, 2), field(8, 4, table), field(12, 4, array_len(symbols)),
+        field(36, 4, array_len(text)), field(40, 4, text_at), field(44, 4, pointer),
+        field(52, 2, array_len(refs)), field(56, 4, 1615855648),
+        field(80, 4, relocations), field(96, 4, 1078984768), field(names, 4, name_bytes)
+    ];
+    for (f: Field in fields) {
+        word: = bytes::encode_u64_le(f.value);
+        for (mut j: = 0; j < f.width; j = j + 1) { data[f.at + j] = word[j]; }
+    }
+    for (i: i64, name: string in [".text", ".rdata"]) {
+        for (mut j: = 0; j < byte_len(name); j = j + 1) { data[20 + i * 40 + j] = name[j]; }
+    }
+    for (i: i64, byte: u8 in borrow text) { data[text_at + i] = byte; }
+    mut rows: = array_repeat::<i64>(0, array_len(symbols));
+    mut cursor: = 4;
+    for (i: i64, id: i64 in borrow order) {
+        sym: = symbols[id];
+        row: = table + 18 * i;
+        rows[id] = row;
+        mut start: = row;
+        if needs_coff_string(sym.name) {
+            name: = bytes::encode_u32_le(u32(cursor));
+            for (j: i64, byte: u8 in name) { data[row + 4 + j] = byte; }
+            start = names + cursor;
+            cursor = cursor + byte_len(sym.name) + 1;
+        }
+        for (mut j: = 0; j < byte_len(sym.name); j = j + 1) { data[start + j] = sym.name[j]; }
+        value: = bytes::encode_u32_le(u32(sym.offset));
+        for (j: i64, byte: u8 in value) { data[row + 8 + j] = byte; }
+        if (sym.binding != Binding::External {}) { data[row + 12] = 1u8; }
+        data[row + 16] = 2u8;
+        if i < locals { data[row + 16] = 3u8; }
+    }
+    for (i: i64, ref: Reference in borrow refs) {
+        at: = relocations + 10 * i;
+        place: = bytes::encode_u32_le(u32(ref.field));
+        symbol: = bytes::encode_u32_le(u32((rows[ref.symbol] - table) / 18));
+        for (j: i64, byte: u8 in place) { data[at + j] = byte; }
+        for (j: i64, byte: u8 in symbol) { data[at + 4 + j] = byte; }
+        data[at + 8] = 4u8; // IMAGE_REL_AMD64_REL32 counts from the end of the field.
+    }
+    return Output::Object { data: data, text_at: text_at, symbol_rows: rows, relocations_at: relocations };
+}
+
+pub fn emit(format: Format, borrow text: [u8], borrow symbols: [Symbol],
+            borrow refs: [Reference]) -> Output {
+    if array_len(text) > 2147483647 { return invalid("text-size", -1); }
+    if (format == Format::Coff {}) && array_len(refs) > 65535 { return invalid("coff-count", -1); }
+    if array_len(symbols) > 4294967295 { return invalid("symbol-count", -1); }
+    mut locals: = 0;
+    mut elf_names: = 1;
+    mut coff_names: = 4;
+    for (i: i64, sym: Symbol in borrow symbols) {
+        length: = byte_len(sym.name);
+        if length == 0 { return invalid("empty-name", i); }
+        for (mut j: = 0; j < length; j = j + 1) {
+            if sym.name[j] == 0 { return invalid("nul-name", i); }
+        }
+        if sym.offset < 0 || sym.offset > array_len(text) ||
+            (sym.binding == Binding::External {} && sym.offset != 0) {
+            return invalid("symbol-offset", i);
+        }
+        if (sym.binding == Binding::Local {}) { locals = locals + 1; }
+        elf_names = elf_names + length + 1;
+        if needs_coff_string(sym.name) { coff_names = coff_names + length + 1; }
+    }
+    if (format == Format::Elf64 {}) && (elf_names > 4294967295 || locals == 4294967295) {
+        return invalid("elf-table-size", -1);
+    }
+    mut end: = 0;
+    for (i: i64, ref: Reference in borrow refs) {
+        if ref.field < end || ref.field > array_len(text) - 4 { return invalid("reference-field", i); }
+        if ref.symbol < 0 || ref.symbol >= array_len(symbols) ||
+            (symbols[ref.symbol].binding != Binding::External {}) {
+            return invalid("external-symbol", i);
+        }
+        end = ref.field + 4;
+        for (mut j: = ref.field; j < end; j = j + 1) {
+            if text[j] != 0 { return invalid("nonzero-addend", i); }
+        }
+    }
+
+    sorted: = by_name(borrow symbols);
+    mut order: = array_repeat::<i64>(0, array_len(symbols));
+    mut local: = 0;
+    mut global: = locals;
+    for (i: i64, id: i64 in borrow sorted) {
+        if i > 0 && symbols[id].name == symbols[sorted[i - 1]].name {
+            return invalid("duplicate-name", id);
+        }
+        if (symbols[id].binding == Binding::Local {}) {
+            order[local] = id;
+            local = local + 1;
+        } else {
+            order[global] = id;
+            global = global + 1;
+        }
+    }
+    if (format == Format::Elf64 {}) {
+        return elf(borrow text, borrow symbols, borrow refs, borrow order, locals, elf_names);
+    }
+    return coff(borrow text, borrow symbols, borrow refs, borrow order, locals, coff_names);
+}
