@@ -111,3 +111,72 @@ fn empty_tables_match_the_original_encoder() {
         );
     }
 }
+
+// Keep the relocation target beyond one million local aliases. Generating
+// a single name buffer keeps this test independent of allocator performance.
+#[test]
+fn relocation_after_one_million_local_names() {
+    use super::{Fixup, Object, Symbol, format};
+    use std::fmt::Write;
+
+    const LOCALS: usize = 1_000_000;
+    let mut names = String::with_capacity(8 * LOCALS);
+    for i in 0..LOCALS {
+        write!(names, "n{i:07}").unwrap();
+    }
+    let mut symbols = Vec::with_capacity(LOCALS + 1);
+    let (locals, tail) = names.as_bytes().as_chunks::<8>();
+    assert!(tail.is_empty());
+    for name in locals {
+        symbols.push(Symbol {
+            name: std::str::from_utf8(name).unwrap().into(),
+            section: Some(0),
+            offset: 0,
+            global: false,
+        });
+    }
+    symbols.push(Symbol {
+        name: "external_fn".into(),
+        section: None,
+        offset: 0,
+        global: true,
+    });
+    let object = Object {
+        sections: [vec![0xe8, 0, 0, 0, 0, 0xc3], vec![], vec![]],
+        alignments: [16; 3],
+        include_data: false,
+        symbols,
+        relocations: vec![Fixup {
+            offset: 1,
+            symbol: "external_fn".into(),
+            addend: -4,
+            call: true,
+        }],
+    };
+    let word = |data: &[u8], at| u32::from_le_bytes(data[at..at + 4].try_into().unwrap()) as usize;
+    let wide = |data: &[u8], at| u64::from_le_bytes(data[at..at + 8].try_into().unwrap()) as usize;
+
+    let elf = format::write(&object, Target::X86_64UnknownLinuxGnu).unwrap();
+    let sections = wide(&elf, 40);
+    let rela = wide(&elf, sections + 3 * 64 + 24);
+    let symtab = sections + 4 * 64;
+    let rows = wide(&elf, symtab + 24);
+    let strings = wide(&elf, sections + 5 * 64 + 24);
+    assert_eq!(wide(&elf, symtab + 32), (LOCALS + 2) * 24);
+    assert_eq!(word(&elf, symtab + 44), LOCALS + 1);
+    assert_eq!(word(&elf, rela + 12), LOCALS + 1);
+    let external = strings + word(&elf, rows + (LOCALS + 1) * 24);
+    assert_eq!(&elf[external..external + 12], b"external_fn\0");
+    drop(elf);
+
+    let coff = format::write(&object, Target::X86_64PcWindowsMsvc).unwrap();
+    let rel = word(&coff, 20 + 24);
+    let rows = word(&coff, 8);
+    let strings = rows + (LOCALS + 1) * 18;
+    assert_eq!(word(&coff, 12), LOCALS + 1);
+    assert_eq!(word(&coff, rel + 4), LOCALS);
+    let last = rows + LOCALS * 18;
+    assert_eq!(&coff[last - 18..last - 10], b"n0999999");
+    let external = strings + word(&coff, last + 4);
+    assert_eq!(&coff[external..external + 12], b"external_fn\0");
+}
