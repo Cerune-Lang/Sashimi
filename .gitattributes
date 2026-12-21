@@ -3,3 +3,4 @@
 /Cerune.test.toml text eol=lf
 /Cerune.object.test.toml text eol=lf
 /Cerune.permissions.toml text eol=lf
+/scripts/check-object-pair.sh text eol=lf

@@ -200,6 +200,10 @@ In the [example](cerune/object_pair.ceru), `main` in the first object jumps to t
 | Linux x86-64 | `clang target/pair/first.o target/pair/second.o -o target/pair/app` | ELF64 PLT32 with addend −4 |
 | Windows x86-64 | `clang target/pair/first.obj target/pair/second.obj -o target/pair/app.exe` | COFF REL32 with four zero bytes in the instruction |
 
+From the repository root, run [the comparison script](scripts/check-object-pair.sh) with `bash scripts/check-object-pair.sh`. It uses Cerune v0.12.0, Bash, cmp, Rust and Clang. It compares all four files, printed positions and traces from HIR, MIR, SSA and VM, checks the files against Rust output, then links the host pair and checks for exit code 37.
+
+With a development build that includes [Cerune #640](https://github.com/Cerune-Lang/Cerune/pull/640), use `bash scripts/check-object-pair.sh --images` to include replays from saved IR and VM files. The script prints the directory under `target/` where it keeps the images with their embedded sources and each route’s results.
+
 In [object.ceru](cerune/object.ceru), `emit` writes `.text`, symbols and external references in the requested format. Supply references in field order, each covering four non-overlapping zero bytes. Returned offsets count bytes from the start of the file. The example prints the file name, `[text start, relocation table start, file length]` and the symbol row offsets in input order. In `first.o`, the symbol row for `main` starts at 176 and the jump instruction starts at 64.
 
 ## Scope and limitations

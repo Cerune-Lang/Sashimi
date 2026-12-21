@@ -200,6 +200,10 @@ cerune project run object-pair --manifest Cerune.toml --allow-read . --permissio
 | Linux x86-64 | `clang target/pair/first.o target/pair/second.o -o target/pair/app` | ELF64 の PLT32、加数 −4 |
 | Windows x86-64 | `clang target/pair/first.obj target/pair/second.obj -o target/pair/app.exe` | COFF の REL32、命令内の 4 バイトはゼロ |
 
+[比較スクリプト](scripts/check-object-pair.sh)をリポジトリの先頭で `bash scripts/check-object-pair.sh` として実行します。Cerune v0.12.0、Bash、cmp、Rust、Clang を使います。HIR・MIR・SSA・VM が出力した4ファイルと表示、実行記録を照合し、Rust 版の出力とも比較します。最後に実行環境に合う2ファイルをリンクして終了コード 37 を確認します。
+
+[Cerune #640](https://github.com/Cerune-Lang/Cerune/pull/640) を含む開発版を使うときは `bash scripts/check-object-pair.sh --images` で保存した IR と VM の再実行も加えられます。スクリプトが最初に表示する `target/` 以下のフォルダーに、ソースを含む保存ファイルと経路ごとの結果が残ります。
+
 [object.ceru](cerune/object.ceru) の `emit` は、指定した形式で `.text` とシンボル、外部参照を書きます。各参照は書込み位置の順に並べ、重ならない 4 バイトをゼロで用意します。返る位置はファイル先頭からのバイト数です。例の表示はファイル名、`[命令の先頭, 再配置表の先頭, ファイルの長さ]`、入力順のシンボル行の位置です。`first.o` では `main` のシンボル行が位置 176、ジャンプの命令が位置 64 にあります。
 
 ## 対応範囲と制限

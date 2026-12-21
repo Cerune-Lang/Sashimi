@@ -70,23 +70,12 @@ jobs:
         with:
           version: '0.12.0'
       - uses: dtolnay/rust-toolchain@stable
-      - name: Check object fields and compare four routes
+      - name: Check object fields and diagnostics
         shell: bash
         run: |
           set -euo pipefail
           cerune project check --manifest Cerune.toml --allow-read .
           cerune project test --manifest Cerune.toml --tests Cerune.object.test.toml --allow-read .
-          for route in hir mir ssa vm; do
-            out="target/pair-$route"
-            mkdir -p "$out"
-            cerune project run object-pair --manifest Cerune.toml --allow-read . \
-              --permissions-sha256 af652a9fff2b49e8906ed4ea397be4a02f7f5867c2ebd47d4bf836ecbf8dc8b9 \
-              --route "$route" --file-root "$out" > "$out/positions.txt"
-            for file in first.o second.o first.obj second.obj positions.txt; do
-              cmp "target/pair-hir/$file" "$out/$file"
-            done
-          done
-      - name: Compare Rust and Cerune objects and execute the host pair
-        env:
-          SASHIMI_CERUNE_OBJECTS: target/pair-hir
-        run: cargo test --offline --test cerune_objects -- --ignored
+      - name: Compare objects, positions and traces, then link and execute the host pair
+        shell: bash
+        run: bash scripts/check-object-pair.sh
