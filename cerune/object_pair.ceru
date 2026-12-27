@@ -27,13 +27,13 @@ fn main() -> void {
         obj::Symbol { name: "cerune_origin_mir_main_bb0", binding: obj::Binding::Local {}, offset: 0 }
     ];
     refs: = [obj::Reference { field: 1, symbol: 1, branch: true }];
-    program: = [
-        l::Item::Emit { op: x::Instruction::MovAbs64 { value: 37u64, dst: 0u8 } },
-        l::Item::To { form: l::Branch::Jump32 {}, label: 0 },
-        l::Item::Emit { op: x::Instruction::MovAbs64 { value: 1u64, dst: 0u8 } },
-        l::Item::Label { id: 0 },
-        l::Item::Emit { op: x::Instruction::Ret {} }
-    ];
+    // Build each item first so the saved VM can reuse temporary slots.
+    answer: = l::Item::Emit { op: x::Instruction::MovAbs64 { value: 37u64, dst: 0u8 } };
+    jump: = l::Item::To { form: l::Branch::Jump32 {}, label: 0 };
+    skipped: = l::Item::Emit { op: x::Instruction::MovAbs64 { value: 1u64, dst: 0u8 } };
+    done: = l::Item::Label { id: 0 };
+    ret: = l::Item::Emit { op: x::Instruction::Ret {} };
+    program: = [answer, jump, skipped, done, ret];
     l::Assembly::Text { data: provider, offsets: offsets } = l::assemble(borrow program) else {
         print("provider"); return;
     };
