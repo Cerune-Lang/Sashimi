@@ -1,9 +1,9 @@
 //! Typed program layout, object generation and section-relative provenance.
 //! The caller owns instruction selection, ABI and the meaning of OriginId.
-use super::{Fixup, Object, encode, format};
+use super::{Fixup, FixupKind, Object, encode, format};
 use crate::{
     Target,
-    typed::{Instruction, Operand},
+    typed::{Instruction, Opcode, Operand},
 };
 use std::collections::BTreeSet;
 
@@ -138,6 +138,7 @@ pub enum ReferenceKind {
     ResolvedRelative,
     ElfPc32,
     ElfPlt32,
+    ElfGotPcRel,
     CoffRel32,
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -248,7 +249,7 @@ fn layout(program: &Program) -> Result<Layout<'_>, ProgramDiagnostic> {
             position: None,
         })
         .collect::<Vec<_>>();
-    let mut pending = Vec::<(EntryId, SymbolId, bool, Fixup)>::new();
+    let mut pending = Vec::<(EntryId, SymbolId, Fixup)>::new();
     for (i, entry) in program.entries.iter().enumerate() {
         let id = EntryId(i);
         let fail = |phase, symbol, message| error(phase, Some(id), symbol, message);
@@ -312,25 +313,42 @@ fn layout(program: &Program) -> Result<Layout<'_>, ProgramDiagnostic> {
                 }
                 let mut reference = None;
                 for op in &instruction.operands {
-                    if let Operand::Symbol(symbol) | Operand::RipRelative(symbol) = op {
-                        if program.symbols.get(symbol.0).is_none() {
-                            return Err(fail(
-                                Phase::Validate,
-                                Some(*symbol),
-                                "invalid symbol ID".to_owned(),
-                            ));
-                        }
-                        if reference
-                            .replace((*symbol, matches!(op, Operand::Symbol(_))))
-                            .is_some()
-                        {
-                            return Err(fail(
-                                Phase::Validate,
-                                Some(*symbol),
-                                "at most one symbol reference per instruction is supported"
-                                    .to_owned(),
-                            ));
-                        }
+                    let (symbol, kind) = match op {
+                        // Typed branches also use PLT32 for external jumps.
+                        Operand::Symbol(s) => (*s, FixupKind::Branch),
+                        Operand::RipRelative(s) => (*s, FixupKind::Direct),
+                        Operand::GotPcRelative(s) => (*s, FixupKind::GotEntry),
+                        _ => continue,
+                    };
+                    let declared = program.symbols.get(symbol.0).ok_or_else(|| {
+                        fail(
+                            Phase::Validate,
+                            Some(symbol),
+                            "invalid symbol ID".to_owned(),
+                        )
+                    })?;
+                    if kind == FixupKind::GotEntry
+                        && (program.target != Target::X86_64UnknownLinuxGnu
+                            || declared.linkage != Linkage::External
+                            || instruction.opcode != Opcode::Mov64
+                            || !matches!(
+                                instruction.operands.as_slice(),
+                                [Operand::GotPcRelative(_), Operand::Register(r)] if r.is_gpr64()
+                            ))
+                    {
+                        return Err(fail(
+                            Phase::Validate,
+                            Some(symbol),
+                            "GOTPCREL requires Linux x86-64 and movq external@GOTPCREL(%rip), %r64"
+                                .to_owned(),
+                        ));
+                    }
+                    if reference.replace((symbol, kind)).is_some() {
+                        return Err(fail(
+                            Phase::Validate,
+                            Some(symbol),
+                            "at most one symbol reference per instruction is supported".to_owned(),
+                        ));
                     }
                 }
                 let operands = instruction
@@ -342,10 +360,11 @@ fn layout(program: &Program) -> Result<Layout<'_>, ProgramDiagnostic> {
                     encode::instruction_operands(instruction.opcode.mnemonic(), &operands)
                         .map_err(|message| fail(Phase::Encode, reference.map(|r| r.0), message))?;
                 if let Some(mut fixup) = fixup {
-                    let (symbol, branch) =
+                    let (symbol, kind) =
                         reference.expect("encoder fixups require symbolic operands");
                     fixup.offset += start;
-                    pending.push((id, symbol, branch, fixup));
+                    fixup.kind = kind;
+                    pending.push((id, symbol, fixup));
                 }
                 object.sections[index].extend(bytes);
             }
@@ -402,7 +421,7 @@ fn layout(program: &Program) -> Result<Layout<'_>, ProgramDiagnostic> {
     }
     for (i, symbol) in program.symbols.iter().enumerate() {
         if symbol.linkage != Linkage::External && symbols[i].position.is_none() {
-            let reference = pending.iter().find(|(_, s, _, _)| s.0 == i).map(|r| r.0);
+            let reference = pending.iter().find(|(_, s, _)| s.0 == i).map(|r| r.0);
             return Err(error(
                 Phase::Resolve,
                 reference,
@@ -421,9 +440,9 @@ fn layout(program: &Program) -> Result<Layout<'_>, ProgramDiagnostic> {
         .symbols
         .sort_unstable_by(|a, b| (a.global, &a.name).cmp(&(b.global, &b.name)));
     let mut references = Vec::new();
-    for (entry, symbol, branch, mut fixup) in pending {
+    for (entry, symbol, fixup) in pending {
         let position = symbols[symbol.0].position;
-        if branch && position.is_some_and(|p| p.section != Section::Text) {
+        if fixup.kind == FixupKind::Branch && position.is_some_and(|p| p.section != Section::Text) {
             return Err(error(
                 Phase::Resolve,
                 Some(entry),
@@ -446,12 +465,12 @@ fn layout(program: &Program) -> Result<Layout<'_>, ProgramDiagnostic> {
                 .copy_from_slice(&displacement.to_le_bytes());
             ReferenceKind::ResolvedRelative
         } else {
-            // ELF external branches, including tail jumps, use PLT32. This does not
-            // change the legacy text parser's relocation policy.
-            fixup.call = branch;
             match program.target {
-                Target::X86_64UnknownLinuxGnu if branch => ReferenceKind::ElfPlt32,
-                Target::X86_64UnknownLinuxGnu => ReferenceKind::ElfPc32,
+                Target::X86_64UnknownLinuxGnu => match fixup.kind {
+                    FixupKind::Direct => ReferenceKind::ElfPc32,
+                    FixupKind::Branch => ReferenceKind::ElfPlt32,
+                    FixupKind::GotEntry => ReferenceKind::ElfGotPcRel,
+                },
                 Target::X86_64PcWindowsMsvc => ReferenceKind::CoffRel32,
             }
         };
@@ -523,11 +542,8 @@ pub fn render_asm(program: &Program) -> Result<String, ProgramDiagnostic> {
                 text.push_str(instruction.opcode.mnemonic());
                 if !instruction.operands.is_empty() {
                     text.push(' ');
-                    if instruction.opcode == crate::typed::Opcode::Call
-                        && !matches!(
-                            instruction.operands.as_slice(),
-                            [crate::typed::Operand::Symbol(_)]
-                        )
+                    if instruction.opcode == Opcode::Call
+                        && !matches!(instruction.operands.as_slice(), [Operand::Symbol(_)])
                     {
                         text.push('*');
                     }

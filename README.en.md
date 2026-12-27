@@ -228,7 +228,8 @@ In [object.ceru](cerune/object.ceru), `emit` writes `.text`, symbols and externa
 | Input | Typed instructions and `Program`; limited GNU-style ASM subset from Cerune |
 | Output | Encoded instruction bytes, AT&T ASM, object files, section-relative origins/symbols/references |
 | Core operations | Registers, immediates, memory, branches, RIP-relative references, Text/ReadOnlyData/Data, alignment, relocations |
-| Not implemented | General GNU assembler compatibility, arbitrary sections, indirect call/jmp, GOT/TLS, dynamic linking, linked-address mappings, stable API, CLI |
+| Typed `Program` | Indirect calls through 64-bit general-purpose registers, external symbol address loads on Linux (`movq` with `@GOTPCREL`) |
+| Future work | General GNU assembler compatibility, arbitrary sections, indirect jumps, TLS, dynamic linking, linked-address mappings, stable API, CLI |
 
 For supported opcodes and relocation details, see the [typed instruction API](docs/design/typed-instructions.en.md) and [Program API](docs/design/typed-program.en.md).
 

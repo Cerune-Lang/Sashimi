@@ -12,6 +12,7 @@
 | `declare(name, Linkage)` | Program内のSymbolIdを返す。Local／Globalは一度だけ定義必須、Externalは定義禁止 |
 | `push(EntryKind, Provenance)` | 入力順のEntryIdを返す。Section／Label／Instruction／Data／CString／Data32／Data64／Align／Marker |
 | `Operand::Symbol`／`RipRelative` | 明示したシンボルへの分岐／RIP相対参照。文字列から意味を推測しない |
+| `Operand::GotPcRelative` | Linux x86-64 で外部シンボルのアドレスを GOT から読み込む |
 | `assemble_program(&Program)` | Objectと項目・シンボル・参照の位置を返す |
 | `render_asm(&Program)` | 同じ入力を検証し、targetに適したAT&T形式ASMを返す |
 | `ProgramDiagnostic` | Validate／Encode／Resolve／Objectの段階、理由、関連EntryId・OriginId・SymbolId |
@@ -30,15 +31,32 @@ IDは各入力配列の番号です。別Program間や配列を編集した前�
 | Data32／Data64 | u32／u64のビット列を4／8バイトのlittle-endianで保持し、ASMは.long／.quadで幅を表示。値変換・暗黙の整列なし。浮動小数の意味は呼出し元が持つ |
 | Align | 2の冪の指数。ELFは0〜16、COFFは0〜13。Textは0x90、他は0で埋め、Objectのセクション整列にも反映。Objectの最小整列は16バイト |
 | 分岐 | call、jmp、16条件のjcc。固定の32bit変位で符号化し、Text内参照は直接解決。短い分岐への最適化なし |
-| ELF | 外部分岐はPLT32、他セクション・外部データへのRIP参照はPC32。ASMの外部分岐にも `@PLT` を明示 |
+| ELF | 外部分岐は PLT32（`@PLT`）、他セクションや外部データへの直接参照は PC32、外部シンボルのアドレス取得は GOTPCREL |
 | COFF | 未解決参照はREL32。命令末尾の即値を含めたaddendを反映 |
 | int | 現行エンコーダと同じ `int $0x29` のみ |
 
 `CString` の ASM 表示では ASCII の書式文字列に `.asciz` を使います。途中の NUL、ASCII 以外の文字、LF 以外の制御文字がある場合は `.byte` で各バイトを示します。
 
-同じProgram内のText定義への参照はローカルに解決します。Globalは公開属性であり、リンク時に他の定義へ差し替えるinterpositionを表しません。外部データのRIP参照がPIEで利用可能かはリンカ・配置にも依存し、GOT/TLS等は未対応です。
+同じ `Program` の `Text` にある定義への参照は、公開属性が `Global` の場合もその定義を使って解決します。
 
 旧 `assemble(&str, Target)` から外部の関数へ `jmp` すると、ELF では PC32 を使います。型付きの `Program` から生成した ELF では PLT32 を使い、PIE としてリンクして実行するところまで試験しています。
+
+### Linux で外部シンボルのアドレスを読む
+
+位置独立実行ファイル（PIE）で外部変数 `stderr` を使う例です。呼出し元で `stderr` を `Linkage::External` と宣言し、`Opcode::Mov64` の転送元に `Operand::GotPcRelative(id)`、転送先に64ビット汎用レジスタを指定します。
+
+```asm
+movq stderr@GOTPCREL(%rip), %r11
+movq 0(%r11), %rsi
+```
+
+1行目はグローバルオフセットテーブル（GOT）から変数のアドレス `&stderr` を読みます。2行目はそのアドレスから `stderr` の値（`FILE *`）を読みます。[Linux の実行試験](../../tests/program_native.rs)では、この値を `fputc` に渡し、直接生成した Object と ASM からリンクした両方の実行ファイルで標準エラー出力に `A` が届くことを確認します。
+
+外部関数をコールバックとして渡すときは、1行目で取得した関数のアドレスを引数に使います。
+
+Sashimi は1行目の4バイトの変位に `R_X86_64_GOTPCREL`（種別9、加数 −4）を記録します。`Artifact.references` の `ReferenceKind::ElfGotPcRel` から命令、シンボル、変位の位置を追えます。`Operand::RipRelative` で外部変数を直接参照すると従来どおり PC32 になり、PIE で使えるかはリンカと配置に依存します。
+
+この指定は Linux x86-64 向けの型付き `Program` 専用です。COFF、内部定義、他の命令や転送方向では `Phase::Validate` で対象を報告します。シンボルを含む命令は `assemble_program` または `render_asm` に渡します。
 
 ### リンカが参照するシンボル番号
 
@@ -107,4 +125,4 @@ Windowsではtargetを `x86_64-pc-windows-msvc` にし、対応するclang/linke
 
 [移行後の Cerune](https://github.com/Cerune-Lang/Cerune/pull/191) は LIR から型付きの `Program` を作り、同じ入力で ASM と Object を生成します。Windows のファイル操作などで使う64ビット汎用レジスタ経由の間接呼出しは、[命令と出力の試験](../../src/typed/tests.rs)で確かめます。
 
-任意のセクション、データ内ポインタの再配置、間接ジャンプ、GOT/TLS、動的リンク、リンク後のアドレス対応、公開 API の安定化、CLI は今後の課題です。外部リンカの選択と実行は呼出し元が担当します。
+任意のセクション、データ内ポインタの再配置、間接ジャンプ、TLS、動的リンク、リンク後のアドレス対応、公開 API の安定化、CLI は今後の課題です。外部リンカの選択と実行は呼出し元が担当します。

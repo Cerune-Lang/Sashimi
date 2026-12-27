@@ -59,6 +59,9 @@ impl Register {
             vector,
         })
     }
+    pub(crate) fn is_gpr64(self) -> bool {
+        !self.vector && self.width == 64
+    }
     fn core(self) -> encode::Register {
         encode::Register {
             code: self.number,
@@ -123,10 +126,7 @@ impl Memory {
         index: Option<(Register, Scale)>,
         displacement: i32,
     ) -> Result<Self, Diagnostic> {
-        if base.vector
-            || base.width != 64
-            || index.is_some_and(|(r, _)| r.vector || r.width != 64 || r.number == 4)
-        {
+        if !base.is_gpr64() || index.is_some_and(|(r, _)| !r.is_gpr64() || r.number == 4) {
             return Err(Diagnostic::without_span(
                 "address requires 64-bit GPRs; RSP cannot be an index",
             ));
@@ -146,6 +146,9 @@ pub enum Operand {
     Memory(Memory),
     Symbol(SymbolId),
     RipRelative(SymbolId),
+    /// Linux x86-64 Program only. Load an external symbol's address with
+    /// `movq name@GOTPCREL(%rip), %r64`. Read its value via that register.
+    GotPcRelative(SymbolId),
 }
 impl From<Register> for Operand {
     fn from(r: Register) -> Self {
@@ -161,7 +164,7 @@ impl Operand {
     pub(crate) fn core(&self, name: impl Fn(SymbolId) -> String) -> encode::Operand {
         match self {
             Self::Symbol(id) => encode::Operand::Label(name(*id)),
-            Self::RipRelative(id) => encode::Operand::Relative(name(*id)),
+            Self::RipRelative(id) | Self::GotPcRelative(id) => encode::Operand::Relative(name(*id)),
             Self::Register(r) => encode::Operand::Register(r.core()),
             Self::Immediate(n) => encode::Operand::Immediate(*n),
             Self::Memory(m) => encode::Operand::Memory {
@@ -176,6 +179,7 @@ impl Operand {
         match self {
             Self::Symbol(id) => name(*id),
             Self::RipRelative(id) => format!("{}(%rip)", name(*id)),
+            Self::GotPcRelative(id) => format!("{}@GOTPCREL(%rip)", name(*id)),
             Self::Register(r) => r.asm(),
             Self::Immediate(n) => format!("${n}"),
             Self::Memory(m) => match m.index {
@@ -326,11 +330,12 @@ impl Instruction {
 /// Encode one relocation-free instruction. The result is machine bytes, not an object.
 /// This operation is ISA-specific and independent of the operating system target.
 pub fn encode_instruction(instruction: &Instruction) -> Result<Vec<u8>, Diagnostic> {
-    if instruction
-        .operands
-        .iter()
-        .any(|op| matches!(op, Operand::Symbol(_) | Operand::RipRelative(_)))
-    {
+    if instruction.operands.iter().any(|op| {
+        matches!(
+            op,
+            Operand::Symbol(_) | Operand::RipRelative(_) | Operand::GotPcRelative(_)
+        )
+    }) {
         return Err(Diagnostic::without_span(
             "symbol references require the program API",
         ));

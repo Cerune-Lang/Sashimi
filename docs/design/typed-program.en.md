@@ -12,6 +12,7 @@ Stage 2 of the [overall design](typed-assembly.en.md). One `Program` produces as
 | `declare(name, Linkage)` | Returns a Program-local SymbolId. Local/Global require exactly one definition; External forbids definitions |
 | `push(EntryKind, Provenance)` | Returns an input-order EntryId: Section, Label, Instruction, Data, CString, Data32, Data64, Align or Marker |
 | `Operand::Symbol` / `RipRelative` | Explicit branch / RIP-relative symbol references; no name-based meaning |
+| `Operand::GotPcRelative` | Load an external symbol address from the GOT on Linux x86-64 |
 | `assemble_program(&Program)` | Returns object bytes and entry, symbol and reference locations |
 | `render_asm(&Program)` | Validates the same input and renders target-specific AT&T assembly |
 | `ProgramDiagnostic` | Validate/Encode/Resolve/Object phase, reason, related EntryId, OriginId and SymbolId |
@@ -30,15 +31,32 @@ Symbol names follow `[A-Za-z_.][A-Za-z0-9_.]*`, excluding a lone `.`. Duplicate 
 | Data32 / Data64 | Store u32/u64 bit patterns as 4/8 little-endian bytes and render .long/.quad. No value conversion or implicit alignment; floating-point meaning belongs to the caller |
 | Align | Power-of-two exponent: 0–16 for ELF, 0–13 for COFF. Fill Text with 0x90 and other sections with zero; also set object section alignment. Minimum object alignment is 16 bytes |
 | Branches | call, jmp and 16 jcc conditions, using fixed 32-bit displacements. Resolve Text references directly; no short-branch optimization |
-| ELF | PLT32 for external branches; PC32 for RIP references to other sections or external data. Assembly also explicitly uses `@PLT` for external branches |
+| ELF | PLT32 (`@PLT`) for external branches, PC32 for direct references to other sections or external data, GOTPCREL for external symbol address loads |
 | COFF | REL32 for unresolved references, including addends for trailing instruction immediates |
 | int | Only `int $0x29`, matching the existing encoder |
 
 `CString` renders ASCII format strings with `.asciz`. Embedded NULs, non-ASCII bytes and control characters other than LF use `.byte` sequences.
 
-References to Text definitions within the Program resolve locally. Global means export visibility, not link-time interposition by another definition. Whether external-data RIP references work with PIE also depends on linker/layout; GOT/TLS are unsupported.
+References to definitions in the same `Program`’s `Text` section resolve locally, including definitions exported with `Global` linkage.
 
 For a `jmp` to an external function, the legacy `assemble(&str, Target)` uses PC32 in ELF. Typed `Program` input produces PLT32, which the tests also link and run as a PIE.
+
+### Loading an external symbol address on Linux
+
+To use the external variable `stderr` in a position-independent executable (PIE), declare it with `Linkage::External`. Use `Operand::GotPcRelative(id)` as the source of `Opcode::Mov64` and a 64-bit general-purpose register as the destination.
+
+```asm
+movq stderr@GOTPCREL(%rip), %r11
+movq 0(%r11), %rsi
+```
+
+The first instruction reads the address `&stderr` from the Global Offset Table (GOT). The second reads the value of `stderr` (a `FILE *`) at that address. The [Linux execution test](../../tests/program_native.rs) passes the value to `fputc` and checks for `A` on standard error in executables linked from both the object and the assembly.
+
+To pass an external function as a callback, use the address loaded by the first instruction directly as the argument.
+
+Sashimi emits `R_X86_64_GOTPCREL` (type 9, addend −4) for the four-byte displacement in the first instruction. Find `ReferenceKind::ElfGotPcRel` in `Artifact.references` to trace the instruction, symbol and displacement field. A direct reference to external data with `Operand::RipRelative` still uses PC32. Its suitability for PIE depends on the linker and layout.
+
+Only the Linux x86-64 typed `Program` accepts this form. COFF, internal definitions, other opcodes and stores produce a `Phase::Validate` diagnostic. Use `assemble_program` or `render_asm` for instructions with symbols.
 
 ### Symbol numbers used by the linker
 
@@ -107,4 +125,4 @@ Unit tests check object equality with the frozen extraction on both targets, all
 
 [Since the migration](https://github.com/Cerune-Lang/Cerune/pull/191), Cerune builds a typed `Program` from LIR and uses it for assembly and object output. The [instruction tests](../../src/typed/tests.rs) cover indirect calls through 64-bit general-purpose registers, used for operations such as Windows file access.
 
-Future work includes arbitrary sections, pointer relocations in data, indirect jumps, GOT/TLS, dynamic linking, linked-address mappings, API stability and a CLI. The caller chooses and runs the external linker.
+Future work includes arbitrary sections, pointer relocations in data, indirect jumps, TLS, dynamic linking, linked-address mappings, API stability and a CLI. The caller chooses and runs the external linker.
