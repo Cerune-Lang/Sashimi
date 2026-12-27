@@ -18,12 +18,20 @@ struct Symbol<'a> {
     global: bool,
 }
 
+/// Describes the target of the four-byte displacement before object layout.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum FixupKind {
+    Direct,
+    Branch,
+    GotEntry,
+}
+
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) struct Fixup {
     offset: usize,
     symbol: String,
     addend: i64,
-    call: bool,
+    kind: FixupKind,
 }
 
 struct Object<'a> {

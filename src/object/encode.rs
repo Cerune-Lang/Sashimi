@@ -1,4 +1,4 @@
-use super::Fixup;
+use super::{Fixup, FixupKind};
 
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Register {
@@ -193,7 +193,7 @@ fn modrm(
                 offset: bytes.len(),
                 symbol: symbol.clone(),
                 addend: 0,
-                call: false,
+                kind: FixupKind::Direct,
             });
             bytes.extend([0; 4]);
         }
@@ -388,7 +388,12 @@ fn encode(name: &str, args: &[Operand]) -> Result<(Vec<u8>, Option<Fixup>), Stri
             offset: bytes.len(),
             symbol: symbol.clone(),
             addend: 0,
-            call: name == "callq",
+            // The legacy text API keeps direct PC32 references for jumps.
+            kind: if name == "callq" {
+                FixupKind::Branch
+            } else {
+                FixupKind::Direct
+            },
         };
         bytes.extend([0; 4]);
         return Ok((bytes, Some(fixup)));

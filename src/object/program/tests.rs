@@ -220,6 +220,108 @@ fn relocation_fields_and_trailing_immediate_addends_match_file_records() {
     }
 }
 #[test]
+fn got_load_uses_the_external_symbol_and_preserves_direct_rip_references() {
+    let mut p = Program::new(TARGETS[0]);
+    let stream = p.declare("stderr", Linkage::External);
+    let main = p.declare("main", Linkage::Global);
+    push(&mut p, EntryKind::Section(Section::Text));
+    push(&mut p, EntryKind::Label(main));
+    ins(
+        &mut p,
+        Opcode::Mov64,
+        vec![Operand::RipRelative(stream), reg(11)],
+    );
+    let load = ins(
+        &mut p,
+        Opcode::Mov64,
+        vec![Operand::GotPcRelative(stream), reg(11)],
+    );
+
+    let a = assemble_program(&p).unwrap();
+    assert_eq!(
+        text_bytes(&a, p.target),
+        [0x4c, 0x8b, 0x1d, 0, 0, 0, 0].repeat(2)
+    );
+    assert_eq!(a.references.len(), 2);
+    assert_eq!(a.references[0].kind, ReferenceKind::ElfPc32);
+    assert_eq!(
+        a.references[1],
+        Reference {
+            entry: load,
+            symbol: stream,
+            field: ByteRange {
+                section: Section::Text,
+                start: 10,
+                end: 14
+            },
+            addend: -4,
+            kind: ReferenceKind::ElfGotPcRel,
+        }
+    );
+    assert_eq!(a.entries[load.0].provenance.origins, [OriginId(7)]);
+    assert_eq!(a.symbols[stream.0].position, None);
+    let b = &a.object;
+    let shoff = number(b, 40, 8) as usize;
+    let rela = number(b, shoff + 3 * 64 + 24, 8) as usize;
+    for (offset, kind, field) in [(rela, 2, 3), (rela + 24, 9, 10)] {
+        assert_eq!(number(b, offset, 8), field);
+        assert_eq!(number(b, offset + 8, 4), kind);
+        // ELF sorts main before stderr and reserves symbol zero.
+        assert_eq!(number(b, offset + 12, 4), 2);
+        assert_eq!(number(b, offset + 16, 8) as i64, -4);
+    }
+    let asm = render_asm(&p).unwrap();
+    assert!(asm.lines().any(|s| s == "movq stderr(%rip), %r11"));
+    assert!(asm.lines().any(|s| s == "movq stderr@GOTPCREL(%rip), %r11"));
+    assert_eq!(assemble_program(&p).unwrap(), a);
+}
+
+#[test]
+fn got_load_requires_an_external_symbol_and_linux_movq_to_a_gpr() {
+    let mut p = Program::new(TARGETS[0]);
+    let symbol = p.declare("value", Linkage::External);
+    push(&mut p, EntryKind::Section(Section::Text));
+    let got = || Operand::GotPcRelative(symbol);
+    let valid = Instruction::new(Opcode::Mov64, [got(), reg(0)]);
+    assert!(crate::typed::encode_instruction(&valid).is_err());
+    assert!(crate::typed::render_instruction(&valid).is_err());
+    let entry = push(&mut p, EntryKind::Instruction(valid));
+    let check = |p: &Program, expected| {
+        let e = assemble_program(p).unwrap_err();
+        assert_eq!(render_asm(p).unwrap_err(), e);
+        assert_eq!(e.phase, Phase::Validate);
+        assert_eq!(e.entry, Some(entry));
+        assert_eq!(e.symbol, Some(expected));
+        assert_eq!(e.origins, [OriginId(7)]);
+    };
+    p.target = TARGETS[1];
+    check(&p, symbol);
+    p.target = TARGETS[0];
+    for linkage in [Linkage::Local, Linkage::Global] {
+        p.symbols[symbol.0].linkage = linkage;
+        check(&p, symbol);
+    }
+    p.symbols[symbol.0].linkage = Linkage::External;
+    let dword = || Register::gpr(0, Width::Dword).unwrap().into();
+    for instruction in [
+        Instruction::new(Opcode::Mov64, [reg(0), got()]),
+        Instruction::new(Opcode::Mov64, [got(), dword()]),
+        Instruction::new(Opcode::Mov64, [got(), Register::xmm(0).unwrap().into()]),
+        Instruction::new(Opcode::Mov32, [got(), dword()]),
+        Instruction::new(Opcode::Lea64, [got(), reg(0)]),
+        Instruction::new(Opcode::Call, [got()]),
+    ] {
+        p.entries[entry.0].kind = EntryKind::Instruction(instruction);
+        check(&p, symbol);
+    }
+    p.entries[entry.0].kind = EntryKind::Instruction(Instruction::new(
+        Opcode::Mov64,
+        [Operand::GotPcRelative(SymbolId(99)), reg(0)],
+    ));
+    check(&p, SymbolId(99));
+}
+
+#[test]
 fn alignments_and_empty_data_definitions_have_valid_section_headers() {
     for target in TARGETS {
         let mut p = Program::new(target);
@@ -336,7 +438,10 @@ fn symbol_declaration_order_does_not_change_object_order() {
                 EntryKind::Label(id) => remap(id),
                 EntryKind::Instruction(i) => {
                     for op in &mut i.operands {
-                        if let Operand::Symbol(id) | Operand::RipRelative(id) = op {
+                        if let Operand::Symbol(id)
+                        | Operand::RipRelative(id)
+                        | Operand::GotPcRelative(id) = op
+                        {
                             remap(id);
                         }
                     }

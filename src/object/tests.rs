@@ -1,4 +1,4 @@
-use super::{Target, encode, parse};
+use super::{FixupKind, Target, encode, parse};
 #[test]
 fn fixed_instruction_encoding() {
     assert_eq!(encode::instruction("retq").unwrap().0, [0xc3]);
@@ -14,7 +14,7 @@ fn external_call_relocation_is_retained() {
     assert_eq!(object.relocations.len(), 1);
     assert_eq!(object.relocations[0].symbol, "printf");
     assert_eq!(object.relocations[0].addend, -4);
-    assert!(object.relocations[0].call);
+    assert_eq!(object.relocations[0].kind, FixupKind::Branch);
 }
 #[test]
 fn object_file_magic_and_invalid_input() {
@@ -150,7 +150,7 @@ fn relocation_after_one_million_local_names() {
             offset: 1,
             symbol: "external_fn".into(),
             addend: -4,
-            call: true,
+            kind: FixupKind::Branch,
         }],
     };
     let word = |data: &[u8], at| u32::from_le_bytes(data[at..at + 4].try_into().unwrap()) as usize;

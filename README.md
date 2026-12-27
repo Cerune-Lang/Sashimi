@@ -228,7 +228,8 @@ cerune project run object-pair --manifest Cerune.toml --allow-read . --permissio
 | 入力 | 型付き命令／`Program`、およびCerune由来の限定的なGNU形式ASM |
 | 生成物 | 命令バイト列、AT&T形式ASM、Object、セクション内の出自・シンボル・参照情報 |
 | 実装済みの基本要素 | レジスタ・即値・メモリ、分岐・RIP相対参照、Text／ReadOnlyData／Data、整列・再配置 |
-| 未対応の例 | 汎用GNU assembler互換、任意セクション、間接call/jmp、GOT/TLS、動的リンク、リンク後アドレスの追跡、安定API、CLI |
+| 型付き `Program` | 64ビット汎用レジスタ経由の間接呼出し、Linux での外部シンボルのアドレス取得（`movq` と `@GOTPCREL`） |
+| 今後の課題 | 汎用GNU assembler互換、任意セクション、間接ジャンプ、TLS、動的リンク、リンク後アドレスの追跡、安定API、CLI |
 
 対応するOpcodeや各再配置の細部は[型付き命令API](docs/design/typed-instructions.ja.md)と[Program API](docs/design/typed-program.ja.md)を参照してください。
 

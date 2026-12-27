@@ -1,4 +1,4 @@
-use super::{Object, Target};
+use super::{FixupKind, Object, Target};
 
 fn put(bytes: &mut [u8], offset: usize, value: u64, width: usize) {
     bytes[offset..offset + width].copy_from_slice(&value.to_le_bytes()[..width]);
@@ -138,12 +138,12 @@ fn elf(object: &Object) -> Result<Vec<u8>, String> {
         // ELF reserves symbol zero for the null entry.
         let index = symbol_index(object, &relocation.symbol)? + 1;
         append(&mut bytes, relocation.offset as u64, 8);
-        // 外部呼び出しはPLT32、データへのRIP相対参照はPC32です。
-        append(
-            &mut bytes,
-            ((index as u64) << 32) | if relocation.call { 4 } else { 2 },
-            8,
-        );
+        let kind = match relocation.kind {
+            FixupKind::Direct => 2,   // R_X86_64_PC32
+            FixupKind::Branch => 4,   // R_X86_64_PLT32
+            FixupKind::GotEntry => 9, // R_X86_64_GOTPCREL
+        };
+        append(&mut bytes, ((index as u64) << 32) | kind, 8);
         append(&mut bytes, relocation.addend as u64, 8);
     }
     // Leave row zero empty. Each following row points into the string
