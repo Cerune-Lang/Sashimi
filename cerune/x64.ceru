@@ -20,7 +20,11 @@ pub enum Instruction {
     JumpIf8 { condition: Condition, displacement: i8 },
     JumpIf32 { condition: Condition, displacement: i32 },
     Call32 { displacement: i32 },
-    Test32 { src: u8, dst: u8 }
+    Test32 { src: u8, dst: u8 },
+    Xor32 { src: u8, dst: u8 },
+    Mov64 { src: u8, dst: u8 },
+    CmpImm64 { value: i32, dst: u8 },
+    CmpImm8To64 { value: i8, dst: u8 }
 }
 
 pub enum Encoding {
@@ -99,9 +103,30 @@ fn condition_code(condition: Condition) -> u8 {
     }
 }
 
-fn bits32(displacement: i32) -> i64 {
-    if displacement < 0 { return i64(displacement) + 4294967296; }
-    return i64(displacement);
+fn bits32(value: i32) -> i64 {
+    if value < 0 { return i64(value) + 4294967296; }
+    return i64(value);
+}
+
+// Both forms sign-extend the immediate to 64 bits. The caller selects the
+// encoded width so that branch offsets can account for the instruction size.
+fn compare_immediate(value: i32, dst: u8, short: bool) -> Encoding {
+    if dst > 15 { return Encoding::InvalidRegister { number: dst }; }
+    rex: u8 = 72u8 | (dst >> 3);
+    modrm: u8 = 248u8 | (dst & 7); // /7 selects cmp
+    mut bits: = bits32(value);
+    if short {
+        return Encoding::Bytes { data: array_copy([rex, 131u8, modrm, u8(bits & 255)]) };
+    }
+    mut data: = array_repeat::<u8>(0u8, 7);
+    data[0] = rex;
+    data[1] = 129;
+    data[2] = modrm;
+    for (mut i: = 3; i < 7; i = i + 1) {
+        data[i] = u8(bits & 255);
+        bits = bits >> 8;
+    }
+    return Encoding::Bytes { data: data };
 }
 
 // The caller supplies target minus the address following the entire instruction.
@@ -154,6 +179,8 @@ pub fn encode(op: Instruction) -> Encoding {
         Instruction::Store64 { src: src, base: base, displacement: disp } => {
             return memory(137u8, src, base, disp);
         },
+        Instruction::Mov64 { src: src, dst: dst } => { return binary(137u8, src, dst, true); },
+        Instruction::Xor32 { src: src, dst: dst } => { return binary(49u8, src, dst, false); },
         Instruction::Add64 { src: src, dst: dst } => { return binary(1u8, src, dst, true); },
         Instruction::Sub64 { src: src, dst: dst } => { return binary(41u8, src, dst, true); },
         Instruction::SignedMul64 { src: src, dst: dst } => { return extended_binary(175u8, src, dst); },
@@ -166,6 +193,8 @@ pub fn encode(op: Instruction) -> Encoding {
             return Encoding::Bytes { data: array_copy([rex, 247u8, modrm]) };
         },
         Instruction::Cmp64 { src: src, dst: dst } => { return binary(57u8, src, dst, true); },
+        Instruction::CmpImm64 { value: value, dst: dst } => { return compare_immediate(value, dst, false); },
+        Instruction::CmpImm8To64 { value: value, dst: dst } => { return compare_immediate(i32(value), dst, true); },
         Instruction::Test32 { src: src, dst: dst } => { return binary(133u8, src, dst, false); },
         Instruction::Test64 { src: src, dst: dst } => { return binary(133u8, src, dst, true); },
         Instruction::Set8 { condition: condition, dst: dst } => { return set_low(condition, dst); },

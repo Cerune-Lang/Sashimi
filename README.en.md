@@ -131,8 +131,11 @@ The first step in [porting Sashimi to Cerune](https://github.com/Cerune-Lang/Sas
 | `addq %r10, %rax` | `4c 01 d0` | Add r10 to rax |
 | `subq %rax, %r10` | `49 29 c2` | Subtract rax from r10 |
 | `imulq %r10, %rax` | `49 0f af c2` | Put the low 64 bits of the signed product in rax |
+| `xorl %edx, %edx` | `31 d2` | XOR edx with itself to clear all of rdx |
+| `cmpq $-1, %r10` | `49 83 fa ff` | Compare the divisor in r10 with −1 and set the flags |
 | `cqto` | `48 99` | Fill rdx with the sign bit of rax to form a 128-bit dividend |
 | `idivq %r10` | `49 f7 fa` | Divide the signed dividend in rdx and rax by r10, leaving the quotient in rax and remainder in rdx |
+| `movq %rdx, %rax` | `48 89 d0` | Copy the remainder from rdx into the return register rax |
 | `movq %rax, 32(%rsp)` | `48 89 44 24 20` | Store rax in a stack slot |
 | `movq 128(%rsp), %r10` | `4c 8b 94 24 80 00 00 00` | Load a stack slot into r10 |
 | `cmpq %r10, %rax` | `4c 39 d0` | Compare rax with r10 and set the flags |
@@ -141,7 +144,18 @@ The first step in [porting Sashimi to Cerune](https://github.com/Cerune-Lang/Sas
 | `testq %rax, %rax` | `48 85 c0` | Test whether rax is zero |
 | `retq` | `c3` | Return to the caller |
 
-Use `SignedMul64` for the two-register form of multiplication. `SignExtendRax` and `SignedDiv64` each encode one instruction. [Ribuné](https://github.com/Cerune-Lang/Ribune/blob/ae38da60006c3e05b18f8e0aa4412a9f87c8a31e/src/x64.ceru) checks for a zero divisor and for the minimum `i64` divided by −1 before running those two instructions in order.
+Use `SignedMul64` for two-register multiplication. For division, `SignExtendRax` prepares the dividend and `SignedDiv64` computes the quotient and remainder. [Ribuné](https://github.com/Cerune-Lang/Ribune/blob/ae38da60006c3e05b18f8e0aa4412a9f87c8a31e/src/x64.ceru) first checks for a zero divisor and for the minimum `i64` divided by −1, since either case would trigger a CPU exception.
+
+For example, division by −1 always gives a remainder of zero. To encode Ribuné’s remainder calculation in Sashimi, clear rdx with `Xor32 { src: 2u8, dst: 2u8 }`, check the divisor with `CmpImm8To64 { value: -1, dst: 10u8 }` and skip the division if the divisor is −1. Finally, `Mov64 { src: 2u8, dst: 0u8 }` copies the remainder from rdx into rax.
+
+The CPU sign-extends the immediate in `cmpq` to 64 bits. Choose the form that fits the value and the desired instruction length.
+
+| Instruction | Immediate range | Bytes for `cmpq $-1, %r10` (hex) |
+| --- | --- | --- |
+| `CmpImm8To64` | `i8` (−128 to 127) | `49 83 fa ff` (4 bytes) |
+| `CmpImm64` | `i32` (−2,147,483,648 to 2,147,483,647) | `49 81 fa ff ff ff ff` (7 bytes) |
+
+The [Rust API](src/typed.rs) emits the same seven bytes as `CmpImm64` when `Opcode::Cmp64` takes an `Operand::Immediate` and a 64-bit register.
 
 `Test32` updates flags from the low 32 bits of two registers. Ribuné checks for failure with `testl %eax, %eax` (`85 c0`) after printing and `testl %edx, %edx` (`85 d2`) after returning from a function. A REX prefix is needed only when either register is numbered 8 through 15.
 
@@ -161,9 +175,9 @@ Registers are numbered 0 through 15. `InvalidRegister` reports the first invalid
 
 Run these commands from the repository root with Cerune v0.12.0. [Example tests](cerune/encoding.ceru) check exact bytes and invalid operands.
 
-[The instruction test](cerune/corpus.ceru) decodes 5,735 instructions covering 16 registers and nine conditions. The last group includes 149 jumps and calls, with displacements at both ends of the `i8` and `i32` ranges. `project test` runs four groups on HIR, MIR, SSA and VM. The groups produce 6,800, 6,836, 6,868 and 7,547 bytes respectively.
+[The instruction test](cerune/corpus.ceru) decodes 6,471 instructions covering 16 registers and nine conditions. The last group includes 149 jumps and calls, with displacements at both ends of the `i8` and `i32` ranges. `project test` runs four groups on HIR, MIR, SSA and VM. The groups produce 7,484, 7,520, 7,584 and 8,263 bytes respectively.
 
-Run `cerune run cerune/corpus.ceru` for the total of 28,051 bytes. `--dump` prints one row per instruction. To inspect a single range, add `0-3`, `4-7`, `8-11` or `12-15` before `--dump`.
+Run `cerune run cerune/corpus.ceru` for the total of 30,851 bytes. `--dump` prints one row per instruction. To inspect a single range, add `0-3`, `4-7`, `8-11` or `12-15` before `--dump`.
 
 ```sh
 cerune check cerune/x64.ceru
