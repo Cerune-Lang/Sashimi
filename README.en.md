@@ -173,11 +173,26 @@ Registers are numbered 0 through 15. `InvalidRegister` reports the first invalid
 
 `Load64` and `Store64` add a signed 32-bit displacement to a base register. For example, `32(%rsp)` addresses the byte 32 bytes above rsp. A displacement from −128 to 127 fits in one byte. Larger magnitudes outside that range take four bytes. Zero takes one byte for rbp and r13 and is omitted for all other bases.
 
+#### Reading a byte from a string
+
+For Ribuné’s `i64(text[index])`, r10 points to an eight-byte length followed by the UTF-8 bytes. The zero-based index is in rax. These instructions appear on either side of the branches.
+
+| Operation | Instruction | Assembly | Bytes (hex) |
+| --- | --- | --- | --- |
+| Compare the index with the byte count | `CmpLoad64` | `cmpq (%r10), %rax` | `49 3b 02` |
+| In range, read one byte and zero-extend it | `MovzxIndexed8To64` | `movzbq 8(%r10,%rax), %rax` | `49 0f b6 44 02 08` |
+| Out of range, load −1 | `MovImm32To64` | `movq $-1, %rax` | `48 c7 c0 ff ff ff ff` |
+| Compare with 255 to detect failure on an unsigned branch | `CmpRaxImm32` | `cmpq $255, %rax` | `48 3d ff 00 00 00` |
+
+`MovzxIndexed8To64` checks the base, index and destination in that order. All registers except rsp (4) can serve as the index. REX.X identifies r12 (12). `CmpRaxImm32` targets rax and always takes six bytes, even when the immediate fits in one byte.
+
+#### Running the checks locally
+
 Run these commands from the repository root with Cerune v0.12.0. [Example tests](cerune/encoding.ceru) check exact bytes and invalid operands.
 
-[The instruction test](cerune/corpus.ceru) decodes 6,471 instructions covering 16 registers and nine conditions. The last group includes 149 jumps and calls, with displacements at both ends of the `i8` and `i32` ranges. `project test` runs four groups on HIR, MIR, SSA and VM. The groups produce 7,484, 7,520, 7,584 and 8,263 bytes respectively.
+[The instruction test](cerune/corpus.ceru) decodes 6,848 instructions covering 16 registers and nine conditions. The last group includes 149 jumps and calls, with displacements at both ends of the `i8` and `i32` ranges. `project test` runs four groups on HIR, MIR, SSA and VM. The groups produce 8,113, 8,140, 8,213 and 8,937 bytes respectively.
 
-Run `cerune run cerune/corpus.ceru` for the total of 30,851 bytes. `--dump` prints one row per instruction. To inspect a single range, add `0-3`, `4-7`, `8-11` or `12-15` before `--dump`.
+Run `cerune run cerune/corpus.ceru` for the total of 33,403 bytes. `--dump` prints one row per instruction. To inspect a single range, add `0-3`, `4-7`, `8-11` or `12-15` before `--dump`.
 
 ```sh
 cerune check cerune/x64.ceru

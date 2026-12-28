@@ -24,7 +24,11 @@ pub enum Instruction {
     Xor32 { src: u8, dst: u8 },
     Mov64 { src: u8, dst: u8 },
     CmpImm64 { value: i32, dst: u8 },
-    CmpImm8To64 { value: i8, dst: u8 }
+    CmpImm8To64 { value: i8, dst: u8 },
+    CmpLoad64 { base: u8, displacement: i32, dst: u8 },
+    MovzxIndexed8To64 { base: u8, index: u8, displacement: i32, dst: u8 },
+    MovImm32To64 { value: i32, dst: u8 },
+    CmpRaxImm32 { value: i32 }
 }
 
 pub enum Encoding {
@@ -45,8 +49,8 @@ fn mov_abs(value: u64, dst: u8) -> Encoding {
     return Encoding::Bytes { data: data };
 }
 
-// The register operand occupies ModR/M.reg for both directions of movq.
-fn memory(opcode: u8, reg: u8, base: u8, displacement: i32) -> Encoding {
+// SIB index 4 without REX.X means no index. Index 12 sets REX.X for r12.
+fn memory(opcode: u8, reg: u8, base: u8, index: u8, displacement: i32) -> Encoding {
     if reg > 15 { return Encoding::InvalidRegister { number: reg }; }
     if base > 15 { return Encoding::InvalidRegister { number: base }; }
     low: u8 = base & 7;
@@ -60,13 +64,21 @@ fn memory(opcode: u8, reg: u8, base: u8, displacement: i32) -> Encoding {
         mode = 64;
         width = 1;
     }
-    mut start: = 3;
-    if low == 4 { start = 4; }
+    sib: = low == 4 || index != 4;
+    mut modrm: = 2;
+    if opcode == 182 { modrm = 3; } // movzbq uses the two-byte opcode 0F B6.
+    mut start: = modrm + 1;
+    if sib { start = start + 1; }
     mut data: = array_repeat::<u8>(0u8, start + width);
-    data[0] = 72u8 | ((reg >> 3) << 2) | (base >> 3);
-    data[1] = opcode;
-    data[2] = mode | ((reg & 7) << 3) | low;
-    if low == 4 { data[3] = 36; } // SIB, no index, base rsp or r12
+    data[0] = 72u8 | ((reg >> 3) << 2) | ((index >> 3) << 1) | (base >> 3);
+    if modrm == 3 { data[1] = 15; }
+    data[modrm - 1] = opcode;
+    mut rm: = low;
+    if sib {
+        rm = 4;
+        data[modrm + 1] = ((index & 7) << 3) | low;
+    }
+    data[modrm] = mode | ((reg & 7) << 3) | rm;
     mut bits: = bits32(displacement);
     for (mut i: = 0; i < width; i = i + 1) {
         data[start + i] = u8(bits & 255);
@@ -108,21 +120,14 @@ fn bits32(value: i32) -> i64 {
     return i64(value);
 }
 
-// Both forms sign-extend the immediate to 64 bits. The caller selects the
-// encoded width so that branch offsets can account for the instruction size.
-fn compare_immediate(value: i32, dst: u8, short: bool) -> Encoding {
-    if dst > 15 { return Encoding::InvalidRegister { number: dst }; }
-    rex: u8 = 72u8 | (dst >> 3);
-    modrm: u8 = 248u8 | (dst & 7); // /7 selects cmp
+// The accumulator form of cmpq has no ModR/M byte. Keep the caller's
+// choice of opcode even when a shorter encoding would also fit.
+fn immediate32(borrow prefix: [u8], value: i32) -> Encoding {
+    start: = array_len(prefix);
+    mut data: = array_repeat::<u8>(0u8, start + 4);
+    for (i: i64, byte: u8 in borrow prefix) { data[i] = byte; }
     mut bits: = bits32(value);
-    if short {
-        return Encoding::Bytes { data: array_copy([rex, 131u8, modrm, u8(bits & 255)]) };
-    }
-    mut data: = array_repeat::<u8>(0u8, 7);
-    data[0] = rex;
-    data[1] = 129;
-    data[2] = modrm;
-    for (mut i: = 3; i < 7; i = i + 1) {
+    for (mut i: = start; i < start + 4; i = i + 1) {
         data[i] = u8(bits & 255);
         bits = bits >> 8;
     }
@@ -174,10 +179,10 @@ pub fn encode(op: Instruction) -> Encoding {
         Instruction::MovAbs64 { value: value, dst: dst } => { return mov_abs(value, dst); },
         Instruction::Load64 { base: base, displacement: disp, dst: dst } => {
             if base > 15 { return Encoding::InvalidRegister { number: base }; }
-            return memory(139u8, dst, base, disp);
+            return memory(139u8, dst, base, 4u8, disp);
         },
         Instruction::Store64 { src: src, base: base, displacement: disp } => {
-            return memory(137u8, src, base, disp);
+            return memory(137u8, src, base, 4u8, disp);
         },
         Instruction::Mov64 { src: src, dst: dst } => { return binary(137u8, src, dst, true); },
         Instruction::Xor32 { src: src, dst: dst } => { return binary(49u8, src, dst, false); },
@@ -193,8 +198,35 @@ pub fn encode(op: Instruction) -> Encoding {
             return Encoding::Bytes { data: array_copy([rex, 247u8, modrm]) };
         },
         Instruction::Cmp64 { src: src, dst: dst } => { return binary(57u8, src, dst, true); },
-        Instruction::CmpImm64 { value: value, dst: dst } => { return compare_immediate(value, dst, false); },
-        Instruction::CmpImm8To64 { value: value, dst: dst } => { return compare_immediate(i32(value), dst, true); },
+        Instruction::CmpLoad64 { base: base, displacement: disp, dst: dst } => {
+            if base > 15 { return Encoding::InvalidRegister { number: base }; }
+            return memory(59u8, dst, base, 4u8, disp);
+        },
+        Instruction::MovzxIndexed8To64 { base: base, index: index, displacement: disp, dst: dst } => {
+            if base > 15 { return Encoding::InvalidRegister { number: base }; }
+            if index == 4 || index > 15 { return Encoding::InvalidRegister { number: index }; }
+            return memory(182u8, dst, base, index, disp);
+        },
+        Instruction::MovImm32To64 { value: value, dst: dst } => {
+            if dst > 15 { return Encoding::InvalidRegister { number: dst }; }
+            prefix: = [72u8 | (dst >> 3), 199u8, 192u8 | (dst & 7)];
+            return immediate32(borrow prefix, value);
+        },
+        Instruction::CmpRaxImm32 { value: value } => {
+            prefix: = [72u8, 61u8];
+            return immediate32(borrow prefix, value);
+        },
+        Instruction::CmpImm64 { value: value, dst: dst } => {
+            if dst > 15 { return Encoding::InvalidRegister { number: dst }; }
+            prefix: = [72u8 | (dst >> 3), 129u8, 248u8 | (dst & 7)];
+            return immediate32(borrow prefix, value);
+        },
+        Instruction::CmpImm8To64 { value: value, dst: dst } => {
+            if dst > 15 { return Encoding::InvalidRegister { number: dst }; }
+            rex: u8 = 72u8 | (dst >> 3);
+            modrm: u8 = 248u8 | (dst & 7);
+            return Encoding::Bytes { data: array_copy([rex, 131u8, modrm, u8(bits32(i32(value)) & 255)]) };
+        },
         Instruction::Test32 { src: src, dst: dst } => { return binary(133u8, src, dst, false); },
         Instruction::Test64 { src: src, dst: dst } => { return binary(133u8, src, dst, true); },
         Instruction::Set8 { condition: condition, dst: dst } => { return set_low(condition, dst); },

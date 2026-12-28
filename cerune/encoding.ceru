@@ -35,6 +35,16 @@ fn main() -> void {
     show(x::Instruction::Load64 { base: 4u8, displacement: 128, dst: 10u8 });
     show(x::Instruction::Load64 { base: 13u8, displacement: 0, dst: 0u8 });
     show(x::Instruction::Store64 { src: 9u8, base: 12u8, displacement: -128 });
+    // Ribuné checks a text offset against its length and loads a byte after the header.
+    show(x::Instruction::CmpLoad64 { base: 10u8, displacement: 0, dst: 0u8 });
+    show(x::Instruction::MovzxIndexed8To64 { base: 10u8, index: 0u8, displacement: 8, dst: 0u8 });
+    show(x::Instruction::MovImm32To64 { value: -1, dst: 0u8 });
+    show(x::Instruction::CmpRaxImm32 { value: 255 });
+    show(x::Instruction::CmpLoad64 { base: 4u8, displacement: 0, dst: 9u8 });
+    show(x::Instruction::CmpLoad64 { base: 13u8, displacement: 0, dst: 15u8 });
+    show(x::Instruction::MovzxIndexed8To64 { base: 5u8, index: 12u8, displacement: 0, dst: 0u8 });
+    show(x::Instruction::MovzxIndexed8To64 { base: 12u8, index: 9u8, displacement: -129, dst: 11u8 });
+    show(x::Instruction::MovzxIndexed8To64 { base: 4u8, index: 3u8, displacement: 127, dst: 8u8 });
     show(x::Instruction::Cmp64 { src: 10u8, dst: 0u8 });
     show(x::Instruction::Set8 { condition: x::Condition::Less {}, dst: 0u8 });
     show(x::Instruction::Movzx8To64 { src: 0u8, dst: 0u8 });
@@ -75,4 +85,11 @@ fn main() -> void {
     show(x::Instruction::Set8 { condition: x::Condition::Equal {}, dst: 255u8 });
     show(x::Instruction::Movzx8To64 { src: 17u8, dst: 18u8 });
     show(x::Instruction::Movzx8To64 { src: 0u8, dst: 16u8 });
+    show(x::Instruction::MovImm32To64 { value: -1, dst: 255u8 });
+    show(x::Instruction::CmpLoad64 { base: 16u8, displacement: 0, dst: 17u8 });
+    show(x::Instruction::CmpLoad64 { base: 12u8, displacement: 0, dst: 17u8 });
+    show(x::Instruction::MovzxIndexed8To64 { base: 16u8, index: 4u8, displacement: 0, dst: 17u8 });
+    show(x::Instruction::MovzxIndexed8To64 { base: 4u8, index: 4u8, displacement: 0, dst: 17u8 });
+    show(x::Instruction::MovzxIndexed8To64 { base: 0u8, index: 255u8, displacement: 0, dst: 17u8 });
+    show(x::Instruction::MovzxIndexed8To64 { base: 5u8, index: 12u8, displacement: 0, dst: 17u8 });
 }
