@@ -41,6 +41,15 @@ fn matches(op: x::Instruction, borrow data: [u8]) -> bool {
         x::Instruction::Cmp64 { src: src, dst: dst } => {
             return registers(borrow data, 57u8, src, dst);
         },
+        x::Instruction::MovImm32To64 { value: value, dst: dst } => {
+            return array_len(data) == 7 && data[0] == 72u8 + dst / 8
+                && data[1] == 199 && data[2] == 192u8 + dst % 8
+                && signed(borrow data[3..7]) == i64(value);
+        },
+        x::Instruction::CmpRaxImm32 { value: value } => {
+            return array_len(data) == 6 && data[0] == 72 && data[1] == 61
+                && signed(borrow data[2..6]) == i64(value);
+        },
         x::Instruction::CmpImm64 { value: value, dst: dst } => {
             return array_len(data) == 7 && data[0] == 72u8 + dst / 8
                 && data[1] == 129 && data[2] == 248u8 + dst % 8
@@ -90,6 +99,18 @@ fn matches(op: x::Instruction, borrow data: [u8]) -> bool {
         x::Instruction::Call32 { displacement: d } => {
             return array_len(data) == 5 && data[0] == 232 && signed(borrow data[1..5]) == i64(d);
         },
+        x::Instruction::CmpLoad64 { base: base, displacement: d, dst: dst } => {
+            return address(borrow data, 59u8, dst, base, d);
+        },
+        x::Instruction::MovzxIndexed8To64 { base: base, index: index, displacement: d, dst: dst } => {
+            if array_len(data) < 5 || data[0] < 72 || data[0] > 79 { return false; }
+            if data[1] != 15 || data[2] != 182 || data[3] % 8 != 4 { return false; }
+            if data[4] >= 64 || index == 4 { return false; }
+            if (data[0] - 72) / 4 * 8 + data[3] / 8 % 8 != dst { return false; }
+            if data[0] / 2 % 2 * 8 + data[4] / 8 != index { return false; }
+            if data[0] % 2 * 8 + data[4] % 8 != base { return false; }
+            return offset_matches(borrow data[5..array_len(data)], data[3] / 64, base, d);
+        },
         x::Instruction::Load64 { base: base, displacement: d, dst: dst } => {
             return address(borrow data, 139u8, dst, base, d);
         },
@@ -110,11 +131,15 @@ fn address(borrow data: [u8], opcode: u8, reg: u8, base: u8, d: i32) -> bool {
         if array_len(data) < 4 || data[3] != 36 { return false; }
         start = 4;
     }
-    mode: u8 = data[2] / 64;
-    if mode == 0 { return array_len(data) == start && base % 8 != 5 && d == 0; }
-    width: = array_len(data) - start;
-    if (mode == 1 && width != 1) || (mode == 2 && width != 4) { return false; }
-    return signed(borrow data[start..array_len(data)]) == i64(d);
+    return offset_matches(borrow data[start..array_len(data)], data[2] / 64, base, d);
+}
+
+fn offset_matches(borrow bytes: [u8], mode: u8, base: u8, d: i32) -> bool {
+    if d == 0 && base % 8 != 5 { return mode == 0 && array_len(bytes) == 0; }
+    if d >= -128 && d <= 127 {
+        return mode == 1 && array_len(bytes) == 1 && signed(borrow bytes) == i64(d);
+    }
+    return mode == 2 && array_len(bytes) == 4 && signed(borrow bytes) == i64(d);
 }
 
 fn signed(borrow data: [u8]) -> i64 {
@@ -212,12 +237,21 @@ fn main() -> void {
         size = size + check(x::Instruction::SignedDiv64 { divisor: dst }, dump);
         for (value: i32 in near) {
             size = size + check(x::Instruction::CmpImm64 { value: value, dst: dst }, dump);
+            size = size + check(x::Instruction::MovImm32To64 { value: value, dst: dst }, dump);
         }
         for (value: i8 in short) {
             size = size + check(x::Instruction::CmpImm8To64 { value: value, dst: dst }, dump);
         }
         for (condition: x::Condition in conditions) {
             size = size + check(x::Instruction::Set8 { condition: condition, dst: dst }, dump);
+        }
+        // Cover all eight REX.R/X/B combinations without a 16 x 16 x 15 product.
+        base: u8 = (dst + 3) % 16;
+        mut index: u8 = (dst * 3) % 16;
+        if index == 4 { index = 12; } // SIB index 4 needs REX.X to name r12.
+        for (d: i32 in offsets) {
+            size = size + check(x::Instruction::CmpLoad64 { base: base, displacement: d, dst: dst }, dump);
+            size = size + check(x::Instruction::MovzxIndexed8To64 { base: base, index: index, displacement: d, dst: dst }, dump);
         }
         for (mut src: u8 = 0; src < 16; src = src + 1) {
             size = size + check(x::Instruction::Mov64 { src: src, dst: dst }, dump);
@@ -244,6 +278,7 @@ fn main() -> void {
             }
         }
         for (d: i32 in near) {
+            size = size + check(x::Instruction::CmpRaxImm32 { value: d }, dump);
             size = size + check(x::Instruction::Jump32 { displacement: d }, dump);
             size = size + check(x::Instruction::Call32 { displacement: d }, dump);
             for (cc: x::Condition in conditions) {

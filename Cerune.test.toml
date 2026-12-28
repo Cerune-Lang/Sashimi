@@ -32,6 +32,15 @@ stdout = """
 [76, 139, 148, 36, 128, 0, 0, 0]
 [73, 139, 69, 0]
 [77, 137, 76, 36, 128]
+[73, 59, 2]
+[73, 15, 182, 68, 2, 8]
+[72, 199, 192, 255, 255, 255, 255]
+[72, 61, 255, 0, 0, 0]
+[76, 59, 12, 36]
+[77, 59, 125, 0]
+[74, 15, 182, 68, 37, 0]
+[79, 15, 182, 156, 12, 127, 255, 255, 255]
+[76, 15, 182, 68, 28, 127]
 [76, 57, 208]
 [15, 156, 192]
 [72, 15, 182, 192]
@@ -72,6 +81,13 @@ stdout = """
 255
 17
 16
+255
+16
+17
+16
+4
+255
+17
 """
 
 [tests.registers-0-3]
@@ -80,7 +96,7 @@ routes = ["hir", "mir", "ssa", "vm"]
 args = ["0-3"]
 [tests.registers-0-3.expect]
 termination = "normal"
-stdout = "0\n3\n7484\n"
+stdout = "0\n3\n8113\n"
 
 [tests.registers-4-7]
 target = "corpus"
@@ -88,7 +104,7 @@ routes = ["hir", "mir", "ssa", "vm"]
 args = ["4-7"]
 [tests.registers-4-7.expect]
 termination = "normal"
-stdout = "4\n7\n7520\n"
+stdout = "4\n7\n8140\n"
 
 [tests.registers-8-11]
 target = "corpus"
@@ -96,7 +112,7 @@ routes = ["hir", "mir", "ssa", "vm"]
 args = ["8-11"]
 [tests.registers-8-11.expect]
 termination = "normal"
-stdout = "8\n11\n7584\n"
+stdout = "8\n11\n8213\n"
 
 [tests.registers-12-15]
 target = "corpus"
@@ -104,7 +120,7 @@ routes = ["hir", "mir", "ssa", "vm"]
 args = ["12-15"]
 [tests.registers-12-15.expect]
 termination = "normal"
-stdout = "12\n15\n8263\n"
+stdout = "12\n15\n8937\n"
 
 [tests.local-labels]
 target = "label-tests"
